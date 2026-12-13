@@ -16,16 +16,12 @@ const base: HookEvent = {
 }
 
 test('手番の状態は、起きたことから決まる', () => {
-  assert.equal(stateAfter('start', null), 'idle')
-  assert.equal(stateAfter('prompt', 'idle'), 'working')
-  assert.equal(stateAfter('wait', 'working'), 'waiting')
-  assert.equal(stateAfter('resume', 'waiting'), 'working')
-  assert.equal(stateAfter('stop', 'working'), 'idle')
-  assert.equal(stateAfter('end', 'working'), null)
-})
-
-test('セッションの開始は、動いている手番の状態を上書きしない', () => {
-  assert.equal(stateAfter('start', 'working'), 'working')
+  assert.equal(stateAfter('start'), 'idle')
+  assert.equal(stateAfter('prompt'), 'working')
+  assert.equal(stateAfter('wait'), 'waiting')
+  assert.equal(stateAfter('resume'), 'working')
+  assert.equal(stateAfter('stop'), 'idle')
+  assert.equal(stateAfter('end'), null)
 })
 
 test('長くかかった手番の終わりは、最後の発言を付けて知らせる', () => {

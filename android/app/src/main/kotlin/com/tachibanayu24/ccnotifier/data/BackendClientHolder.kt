@@ -30,8 +30,8 @@ object BackendClientHolder {
 }
 
 /** FCM トークンを backend に登録する。トークンを省くと Firebase から取り直す */
-suspend fun registerDevice(context: Context, token: String? = null): Result<Unit> = runCatching {
+suspend fun registerDevice(context: Context): Result<Unit> = runCatching {
     val client = BackendClientHolder.ensure(context) ?: throw BackendException("未設定")
-    val fcmToken = token ?: FirebaseMessaging.getInstance().token.await()
+    val fcmToken = FirebaseMessaging.getInstance().token.await()
     client.registerDevice(fcmToken, Build.MODEL).getOrThrow()
 }

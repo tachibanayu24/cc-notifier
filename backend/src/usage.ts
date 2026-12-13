@@ -32,7 +32,8 @@ function parseWindow(raw: Record<string, unknown>): UsageWindow | null {
   const label = text(raw.label)
   const used = number(raw.used)
   if (!label || used === null) return null
-  return { label, scope: text(raw.scope), used: Math.max(0, used), resets_at: number(raw.resets_at) }
+  const resetsAt = number(raw.resets_at)
+  return { label, scope: text(raw.scope), used: Math.max(0, used), resets_at: resetsAt === null ? null : Math.round(resetsAt) }
 }
 
 /** 届いた本文を、保存する形にそろえる。項目の順を固定するので、同じ内容は同じ JSON になる。 */

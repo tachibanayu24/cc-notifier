@@ -28,6 +28,11 @@ test('使った割合は 0 以上に収め、上は切らない（超過を見�
   assert.equal(of(130), 130)
 })
 
+test('枠が戻る時刻は整数にそろえる（端末が整数として読むため）', () => {
+  const got = parseUsage({ accounts: [{ name: 'a', windows: [{ label: '7d', used: 1, resets_at: 1797616800123.5 }] }] })
+  assert.equal(got?.[0]?.windows[0]?.resets_at, 1797616800124)
+})
+
 test('名前の無い契約と、形の合わない枠は捨てる', () => {
   const got = parseUsage({
     accounts: [{ windows: [] }, { name: 'a', windows: [{ label: '7d' }, { used: 3 }, { label: '5h', used: 'x' }, null] }],

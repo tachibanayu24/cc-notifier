@@ -8,7 +8,8 @@ Claude Code のセッションの完了と待機を通知し、ホーム画面�
 CcNotifierApp                 通知チャンネル「通知」（ID: notify）を作る
 MainActivity / ui/HomeScreen  1 画面だけ: バックエンドの設定、登録の状態、通知の権限、テスト通知
 notification/
-  CcNotifierMessagingService  FCM の受信と、トークン更新時のデバイス登録
+  CcNotifierMessagingService  FCM の受信
+  RegistrationWorker          トークンが入れ替わったときのデバイス登録（通信を待ち、失敗したらやり直す）
   FcmEvent                    data メッセージの解釈と、通知の出し消しの決定（Android に依存しない）
   Notifier                    通知を出す、消す
 widget/

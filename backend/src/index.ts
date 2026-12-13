@@ -19,6 +19,8 @@ interface SessionRow {
 
 /** 出来事が届かなくなったセッションを消すまでの時間。落ちたマシンの行を残さないため */
 const STALE_AFTER_MS = 7 * 24 * 3600 * 1000
+/** 生きていると分かったセッションの行を、延命のために書き直す間隔。出来事のたびに書くと D1 の書き込みが増える */
+const KEEP_ALIVE_EVERY_MS = 24 * 3600 * 1000
 
 const app = new Hono<{ Bindings: Bindings }>()
 
@@ -73,7 +75,7 @@ app.post('/v1/events', async (c) => {
     .prepare('SELECT state, workspace, name, url FROM sessions WHERE session_id = ?')
     .bind(event.session_id)
     .first<Pick<SessionRow, 'state' | 'workspace' | 'name' | 'url'>>()
-  const state = stateAfter(event.event, current?.state ?? null)
+  const state = stateAfter(event.event)
 
   const writes: D1PreparedStatement[] = []
   if (state === null) {
@@ -102,8 +104,20 @@ app.post('/v1/events', async (c) => {
         .bind(event.machine, ...alive),
     )
   }
+  const removeAt = event.alive ? writes.length - 1 : -1
+  if (event.alive && event.alive.length > 0) {
+    // 出来事は無いが生きているセッションが、古い行として消されないようにする
+    writes.push(
+      db
+        .prepare(
+          `UPDATE sessions SET updated_at = ? WHERE machine = ? AND updated_at < ?
+           AND session_id IN (${event.alive.map(() => '?').join(',')})`,
+        )
+        .bind(now, event.machine, now - KEEP_ALIVE_EVERY_MS, ...event.alive),
+    )
+  }
   const results = await db.batch(writes)
-  const removedOthers = event.alive ? (results[results.length - 1]?.meta.changes ?? 0) > 0 : false
+  const removedOthers = removeAt >= 0 && (results[removeAt]?.meta.changes ?? 0) > 0
 
   const machines = await db.prepare('SELECT COUNT(DISTINCT machine) AS n FROM sessions').first<{ n: number }>()
   const notification = notificationFor(event, machines?.n ?? 1)

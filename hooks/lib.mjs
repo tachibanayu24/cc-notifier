@@ -10,8 +10,17 @@ const WAITING = ['permission_prompt', 'elicitation_dialog']
 const TAIL_BYTES = 4_000_000
 
 /**
+ * 通知の文面から読んだ、許可を待っているツールの名前。読めなければ空文字。
+ * Notification フックの入力には、どのツールの許可かを示す項目が無い。
+ */
+export function waitingTool(input) {
+  return /permission to use ([\w-]+)/.exec(input?.message ?? '')?.[1] ?? ''
+}
+
+/**
  * フックの入力が表す出来事の名前。送らないものは null。
- * `waiting` は、このセッションが確認待ちだと自分で記録しているかどうか。
+ * `waiting` は、確認待ちの目印の中身（許可を待っているツールの名前、分からなければ空文字）。
+ * 確認待ちでなければ null。
  */
 export function eventFor(input, waiting) {
   switch (input?.hook_event_name) {
@@ -23,8 +32,10 @@ export function eventFor(input, waiting) {
     case 'Notification':
       return WAITING.includes(input.notification_type) ? 'wait' : null
     case 'PostToolUse':
-      // 確認待ちのあとにツールが動いたら、本人が答えたということ
-      return waiting ? 'resume' : null
+      // 確認待ちのあとに、待っていたツールが動いたら、本人が答えたということ。
+      // 並列のツールやサブエージェントのツールが終わっただけのときは、まだ待っている
+      if (waiting === null) return null
+      return waiting === '' || waiting === input.tool_name ? 'resume' : null
     case 'Stop':
       return 'stop'
     case 'SessionEnd':
@@ -36,6 +47,8 @@ export function eventFor(input, waiting) {
 
 function isPrompt(entry) {
   if (entry?.type !== 'user' || entry.isMeta || entry.isCompactSummary) return false
+  // バックグラウンドの作業の完了通知なども user として記録される。本人の入力だけを数える
+  if (entry.origin?.kind ? entry.origin.kind !== 'human' : entry.promptSource === 'system') return false
   const content = entry.message?.content
   if (typeof content === 'string') return true
   return Array.isArray(content) && !content.some((block) => block?.type === 'tool_result')
@@ -73,37 +86,81 @@ export function turnStartedAt(transcriptPath) {
   return null
 }
 
+/** Claude Code が書くセッションのファイル。`complete` は、どのファイルも読めたかどうか。 */
 function readSessions(sessionsDir) {
   let files
   try {
     files = readdirSync(sessionsDir).filter((f) => f.endsWith('.json'))
   } catch {
-    return []
+    return { sessions: [], complete: false }
   }
   const sessions = []
+  let complete = true
   for (const file of files) {
     try {
       const session = JSON.parse(readFileSync(join(sessionsDir, file), 'utf8'))
       if (session && typeof session === 'object') sessions.push(session)
-    } catch {}
+      else complete = false
+    } catch {
+      complete = false
+    }
   }
-  return sessions
+  return { sessions, complete }
 }
 
-/** Claude Code が書くセッションのファイルから、このセッションのものを探す。無ければ null。 */
+/** このセッションのファイル。無ければ null。 */
 export function findSession(sessionId, sessionsDir) {
-  return readSessions(sessionsDir).find((s) => s.sessionId === sessionId) ?? null
+  return readSessions(sessionsDir).sessions.find((s) => s.sessionId === sessionId) ?? null
 }
 
-/** このマシンで生きているセッションの ID。 */
-export function aliveSessionIds(sessionsDir, isAlive = pidAlive) {
-  return readSessions(sessionsDir)
-    .filter((s) => typeof s.sessionId === 'string' && isAlive(s.pid))
+/** 同じ番号を別のプロセスが使い回していないかを見るときの、開始時刻のずれの許容（ミリ秒） */
+const START_TOLERANCE_MS = 5000
+
+/**
+ * このマシンで生きているセッションの ID。分からなければ null。
+ * 読めないファイルがあるときは、書き換えの途中を読んだだけかもしれないので、分からないとする。
+ * `processStarts` は、番号の一覧から、生きているプロセスの番号と開始時刻（分からなければ null）の Map を返す。
+ */
+export function aliveSessionIds(sessionsDir, processStarts = runningProcessStarts) {
+  const { sessions, complete } = readSessions(sessionsDir)
+  if (!complete) return null
+  const starts = processStarts(sessions.map((s) => s.pid).filter(Number.isInteger))
+  return sessions
+    .filter((s) => {
+      if (typeof s.sessionId !== 'string' || !starts.has(s.pid)) return false
+      const recorded = Date.parse(`${s.procStart} UTC`)
+      const actual = starts.get(s.pid)
+      return Number.isNaN(recorded) || actual === null || Math.abs(recorded - actual) <= START_TOLERANCE_MS
+    })
     .map((s) => s.sessionId)
 }
 
-function pidAlive(pid) {
-  if (!Number.isInteger(pid)) return false
+/** `ps` に 1 回だけ聞いて、生きているプロセスの番号と開始時刻を返す。 */
+function runningProcessStarts(pids) {
+  const starts = new Map()
+  if (pids.length === 0) return starts
+  try {
+    const out = execFileSync('/bin/ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { TZ: 'UTC', LC_ALL: 'C' },
+    })
+    for (const line of out.split('\n')) {
+      const found = /^\s*(\d+)\s+(.+?)\s*$/.exec(line)
+      if (!found) continue
+      const at = Date.parse(`${found[2]} UTC`)
+      starts.set(Number(found[1]), Number.isNaN(at) ? null : at)
+    }
+  } catch (e) {
+    // どれも生きていないと ps は失敗で終わる。それ以外で聞けなかったときは、番号があるかだけを見る
+    if (e.status === 1) return starts
+    for (const pid of pids) if (pidExists(pid)) starts.set(pid, null)
+  }
+  return starts
+}
+
+function pidExists(pid) {
   try {
     process.kill(pid, 0)
     return true
