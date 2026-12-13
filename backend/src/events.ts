@@ -1,5 +1,7 @@
 // フックから届く出来事を、セッションの状態と通知に直す。副作用を持たない。
 
+import type { Notification } from './notification.ts'
+
 export const EVENTS = ['start', 'prompt', 'wait', 'resume', 'stop', 'end'] as const
 export type EventName = (typeof EVENTS)[number]
 export type State = 'working' | 'waiting' | 'idle'
@@ -18,14 +20,6 @@ export interface HookEvent {
   turn_seconds: number | null
   /** そのマシンで生きているセッションの ID。これに無い行は消す。送られなければ null */
   alive: string[] | null
-}
-
-export interface Notification {
-  kind: 'done' | 'wait'
-  title: string
-  body: string
-  url: string
-  session_id: string
 }
 
 /** これより短い手番は、端末の前で見ているはずなので知らせない */

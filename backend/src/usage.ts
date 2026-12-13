@@ -1,4 +1,6 @@
-// 契約ごとの利用枠。PC が集めたものを受け取り、ウィジェットへそのまま渡す。副作用を持たない。
+// 契約ごとの利用枠。PC が集めたものを受け取り、ウィジェットへそのまま渡す。残りが少なくなったら通知に直す。副作用を持たない。
+
+import { span, type Notification } from './notification.ts'
 
 export interface UsageWindow {
   /** 枠の長さ。`5h`、`7d` など */
@@ -59,4 +61,35 @@ export function parseUsage(body: unknown): UsageAccount[] | null {
     })
   }
   return accounts
+}
+
+/** 使った割合がこれらを越えたときに知らせる。残りが少ないときと、使い切ったとき */
+export const ALERT_AT = [90, 100]
+
+const windowKey = (account: string, w: UsageWindow) => [account, w.label, w.scope].filter(Boolean).join(':')
+
+/**
+ * 前の数字からいまの数字までのあいだに、境を越えた枠の通知。
+ * 枠が戻ると割合が下がるので、次に越えたときにまた知らせる。
+ */
+export function usageAlerts(prev: UsageAccount[], next: UsageAccount[], now: number): Notification[] {
+  const before = new Map(prev.flatMap((a) => a.windows.map((w) => [windowKey(a.name, w), w.used] as const)))
+  const alerts: Notification[] = []
+  for (const account of next) {
+    for (const w of account.windows) {
+      const was = before.get(windowKey(account.name, w))
+      if (was === undefined) continue
+      const crossed = ALERT_AT.filter((at) => was < at && at <= w.used).pop()
+      if (crossed === undefined) continue
+      const left = w.resets_at !== null && w.resets_at > now ? `戻るまで ${span(w.resets_at - now)}` : null
+      alerts.push({
+        kind: 'wait',
+        title: `[${crossed}%] ${[account.name, w.label, w.scope].filter(Boolean).join(' ')}`,
+        body: [crossed >= 100 ? '枠を使い切りました' : null, left].filter(Boolean).join('。') || `${crossed}% を使いました`,
+        url: '',
+        session_id: `usage:${windowKey(account.name, w)}`,
+      })
+    }
+  }
+  return alerts
 }

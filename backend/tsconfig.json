@@ -9,6 +9,7 @@
     "types": ["@cloudflare/workers-types"],
     "noEmit": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,

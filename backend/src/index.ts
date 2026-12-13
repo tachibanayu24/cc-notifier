@@ -2,7 +2,9 @@ import { Hono } from 'hono'
 import { bearerAuth } from './auth'
 import { notificationFor, orderSessions, parseEvent, stateAfter, type State } from './events'
 import { FcmInvalidTokenError, sendFcm, type FcmEnv, type FcmPriority } from './fcm'
-import { parseUsage } from './usage'
+import { downNotification, overdue, parseHeartbeat, upNotification, type MachineRow } from './heartbeat'
+import type { Notification } from './notification'
+import { parseUsage, usageAlerts, type UsageAccount } from './usage'
 
 type Bindings = FcmEnv & { DB: D1Database; SHARED_SECRET: string }
 
@@ -64,6 +66,10 @@ async function push(env: Bindings, data: Record<string, string>, priority: FcmPr
   }
   return sent
 }
+
+/** 通知として出す。寝ている端末も起こす */
+const notify = (env: Bindings, notification: Notification): Promise<number> =>
+  push(env, { type: 'notify', ...notification }, 'high')
 
 app.post('/v1/events', async (c) => {
   const event = parseEvent(await c.req.json().catch(() => null))
@@ -129,7 +135,7 @@ app.post('/v1/events', async (c) => {
 
   let pushed = 0
   if (notification) {
-    pushed = await push(c.env, { type: 'notify', ...notification }, 'high')
+    pushed = await notify(c.env, notification)
   } else if (changed) {
     // 通知は出さず、ウィジェットを更新させる。寝ている端末を起こすほどではないので通常の優先度
     pushed = await push(c.env, { type: 'sync', session_id: event.session_id, state: state ?? 'ended' }, 'normal')
@@ -157,15 +163,20 @@ app.post('/v1/usage', async (c) => {
   // 数字が変わっていなければ書かない。5 分おきに届くので、D1 の書き込みを増やさないため
   const current = await c.env.DB.prepare('SELECT accounts FROM usage WHERE id = 1').first<{ accounts: string }>()
   const changed = current?.accounts !== json
+  let notified = 0
   if (changed) {
+    const now = Date.now()
     await c.env.DB.prepare(
       `INSERT INTO usage (id, accounts, updated_at) VALUES (1, ?, ?)
        ON CONFLICT(id) DO UPDATE SET accounts = excluded.accounts, updated_at = excluded.updated_at`,
     )
-      .bind(json, Date.now())
+      .bind(json, now)
       .run()
+    const alerts = usageAlerts(current ? (JSON.parse(current.accounts) as UsageAccount[]) : [], accounts, now)
+    for (const alert of alerts) await notify(c.env, alert)
+    notified = alerts.length
   }
-  return c.json({ ok: true, changed })
+  return c.json({ ok: true, changed, notified })
 })
 
 app.get('/v1/usage', async (c) => {
@@ -176,4 +187,45 @@ app.get('/v1/usage', async (c) => {
   return c.json({ now: Date.now(), updated_at: row?.updated_at ?? null, accounts: row ? JSON.parse(row.accounts) : [] })
 })
 
-export default app
+app.post('/v1/heartbeat', async (c) => {
+  const machine = parseHeartbeat(await c.req.json().catch(() => null))
+  if (!machine) return c.json({ error: 'machine required' }, 400)
+  const db = c.env.DB
+  const now = Date.now()
+  const row = await db
+    .prepare('SELECT machine, seen_at, alerted_at FROM heartbeats WHERE machine = ?')
+    .bind(machine)
+    .first<MachineRow>()
+  await db
+    .prepare(
+      `INSERT INTO heartbeats (machine, seen_at, alerted_at) VALUES (?, ?, NULL)
+       ON CONFLICT(machine) DO UPDATE SET seen_at = excluded.seen_at, alerted_at = NULL`,
+    )
+    .bind(machine, now)
+    .run()
+  const recovered = row !== null && row.alerted_at !== null
+  if (recovered) await notify(c.env, upNotification(row, now))
+  return c.json({ ok: true, recovered })
+})
+
+/** 見張りから外す。マシンをやめるときに呼ぶ。呼ばなければ、途絶えとして通知が続く */
+app.delete('/v1/heartbeat/:machine', async (c) => {
+  const result = await c.env.DB.prepare('DELETE FROM heartbeats WHERE machine = ?').bind(c.req.param('machine')).run()
+  return c.json({ ok: true, removed: result.meta.changes > 0 })
+})
+
+/** 知らせが途絶えたマシンを通知する。Cron Trigger から呼ばれる */
+async function alertSilentMachines(env: Bindings): Promise<void> {
+  const now = Date.now()
+  const rows = await env.DB.prepare('SELECT machine, seen_at, alerted_at FROM heartbeats').all<MachineRow>()
+  for (const row of overdue(rows.results ?? [], now)) {
+    // 通知してから印を付ける。印だけが付いて通知が出ないと、1 日のあいだ気づけない
+    await notify(env, downNotification(row, now))
+    await env.DB.prepare('UPDATE heartbeats SET alerted_at = ? WHERE machine = ?').bind(now, row.machine).run()
+  }
+}
+
+export default {
+  fetch: app.fetch,
+  scheduled: (_controller, env, ctx) => ctx.waitUntil(alertSilentMachines(env)),
+} satisfies ExportedHandler<Bindings>

@@ -1,6 +1,6 @@
 # cc-notifier
 
-Claude Code のセッションが終わったとき、許可や質問で止まったときに、Android へ通知する。通知をタップすると、Claude アプリでそのセッションが開く。ホーム画面のウィジェットには、動いているセッションの状態と、契約ごとの利用枠を出す。
+Claude Code のセッションが終わったとき、許可や質問で止まったときに、Android へ通知する。通知をタップすると、Claude アプリでそのセッションが開く。ホーム画面のウィジェットには、動いているセッションの状態と、契約ごとの利用枠を出す。常時動かすマシンが止まったときと、利用枠が残り少なくなったときにも通知する。
 
 操作（承認、入力、セッションの終了）はしない。それは Claude Code の Remote Control に任せる。
 
@@ -12,7 +12,7 @@ flowchart LR
     CC["Claude Code"] -. "フック" .-> HK["hooks/cc-notifier-hook.mjs"]
   end
   subgraph CF["Cloudflare Workers"]
-    API["backend（Hono）"] <--> D1[("D1<br/>devices / sessions / usage")]
+    API["backend（Hono）"] <--> D1[("D1<br/>devices / sessions / usage / heartbeats")]
   end
   subgraph PHONE["Android"]
     SVC["FCM の受信"] --> NOTI["通知"]
@@ -55,6 +55,24 @@ flowchart LR
 利用枠のウィジェットは、契約（Claude Code、Codex など）ごとに、枠の使った割合、戻るまでの残り時間、いまの調子で使い続けたときの見込みを出す。
 
 数字は、PC の側で集めて `POST /v1/usage` へ送る。このリポジトリには集める仕組みを入れていない。本文の形は [backend/README.md](backend/README.md) にある。バックエンドは、内容が変わったときだけ書き込む。
+
+使った割合が 90% と 100% を越えたときに、`[90%] 契約 枠` の題で通知する。枠が戻ったあとにもう一度越えると、また通知する。
+
+## マシンの見張り
+
+常時動かすマシンが止まったことに気づくための仕組み。見張りたいマシンから、5 分おきに生存の知らせを送る。
+
+```sh
+curl -fsS -X POST "$CC_NOTIFIER_BACKEND_URL/v1/heartbeat" \
+  -H "Authorization: Bearer $CC_NOTIFIER_SHARED_SECRET" \
+  -H "Content-Type: application/json" -d '{"machine":"mini"}'
+```
+
+- 知らせが 15 分途絶えると `[DOWN] マシン名` を通知する。途絶えたままなら、1 日ごとにもう一度通知する
+- 知らせが戻ると `[UP] マシン名` を通知し、端末に残っている `[DOWN]` を消す
+- 見張るのは、知らせを一度でも送ったマシンだけ。スリープするマシンからは送らない
+- 見張りをやめるときは `DELETE /v1/heartbeat/<マシン名>` を呼ぶ
+- 途絶えは Workers の Cron Trigger（5 分おき）で探すので、気づくまでに 15〜20 分かかる
 
 ## セットアップ
 
