@@ -61,7 +61,7 @@ Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、�
 }
 ```
 
-`label` は枠の長さ（`5h`、`7d`）、`scope` は枠の対象（モデルの名前など。全体の枠なら null）、`used` は使った割合、`resets_at` は枠が戻る時刻（ミリ秒）。`notice` は数字をそのまま信じてはいけない事情、`updated_at` は数字を取った時刻（ミリ秒）。`plan`、`scope`、`resets_at`、`extras`、`notice`、`updated_at` は省ける。
+`label` は枠の長さ（`5h`、`7d`）、`scope` は枠の対象（モデルの名前など。全体の枠なら null）、`used` は使った割合、`resets_at` は枠がリセットされる時刻（ミリ秒）。`notice` は数字をそのまま信じてはいけない事情、`updated_at` は数字を取った時刻（ミリ秒）。`plan`、`scope`、`resets_at`、`extras`、`notice`、`updated_at` は省ける。
 
 利用枠は全体で 1 組だけ持ち、届いた内容で置き換える。送るマシンは 1 台に決める。
 

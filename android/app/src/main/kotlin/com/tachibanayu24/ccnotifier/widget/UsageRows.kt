@@ -29,9 +29,9 @@ data class UsageWindowRow(
     val label: String,
     val percent: Int,
     val level: UsageLevel,
-    /** 枠が戻るまでの残り時間。分からなければ null */
+    /** 枠のリセットまでの残り時間。分からなければ null */
     val remaining: String?,
-    /** いまの調子で使い続けたときの、枠が戻る時点の見込み。100% を超えるときだけ入る */
+    /** いまの調子で使い続けたときの、枠がリセットされる時点の見込み。100% を超えるときだけ入る */
     val forecast: Int?,
 )
 
@@ -81,7 +81,7 @@ fun usageLevel(used: Double): UsageLevel = when {
 }
 
 /**
- * いまの調子で使い続けたときの、枠が戻る時点の割合。100% を超えるときだけ返す。
+ * いまの調子で使い続けたときの、枠がリセットされる時点の割合。100% を超えるときだけ返す。
  * 枠が始まってすぐ（長さの 5% 未満）は、少しの利用で数字が跳ねるので出さない
  */
 fun forecast(window: UsageWindow, now: Long): Int? {

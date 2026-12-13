@@ -27,7 +27,7 @@ data class UsageWindow(
     val scope: String? = null,
     /** 使った割合。100 を超えることがある */
     val used: Double,
-    /** 枠が戻る時刻（ミリ秒） */
+    /** 枠がリセットされる時刻（ミリ秒） */
     @SerialName("resets_at") val resetsAt: Long? = null,
 )
 
