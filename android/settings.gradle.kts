@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "claude-code-remote"
+rootProject.name = "cc-notifier"
 include(":app")

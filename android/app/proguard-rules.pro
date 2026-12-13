@@ -1,20 +1,18 @@
 # ============================================================================
 # kotlinx.serialization
 # ============================================================================
-# Keep generated $$serializer companions and Companion fields. Without these,
-# R8 strips them and Json.decodeFromString() throws SerializationException.
+# 生成された $$serializer と Companion を残す。R8 に消されると decode で例外になる
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 
--keep,includedescriptorclasses class com.tachibanayu24.ccremote.**$$serializer { *; }
--keepclassmembers class com.tachibanayu24.ccremote.** {
+-keep,includedescriptorclasses class com.tachibanayu24.ccnotifier.**$$serializer { *; }
+-keepclassmembers class com.tachibanayu24.ccnotifier.** {
     *** Companion;
 }
--keepclasseswithmembers class com.tachibanayu24.ccremote.** {
+-keepclasseswithmembers class com.tachibanayu24.ccnotifier.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
-# Models marked @Serializable need their fields preserved by name.
--keep,allowobfuscation,allowshrinking @kotlinx.serialization.Serializable class com.tachibanayu24.ccremote.**
+-keep,allowobfuscation,allowshrinking @kotlinx.serialization.Serializable class com.tachibanayu24.ccnotifier.**
 
 # ============================================================================
 # Ktor + OkHttp
@@ -25,30 +23,22 @@
 -dontwarn javax.annotation.**
 -dontwarn kotlinx.atomicfu.**
 
-# Ktor uses reflection on engine selection.
+# Ktor はエンジンの選択にリフレクションを使う
 -keepclasseswithmembers class io.ktor.client.engine.okhttp.** { *; }
 
 # ============================================================================
-# Firebase Messaging
+# マニフェストから参照するクラス
 # ============================================================================
-# Pre-bundled Firebase rules cover most of this; the remaining piece is to
-# preserve our own Service so the manifest reference resolves after R8.
--keep class com.tachibanayu24.ccremote.notification.CcRemoteMessagingService { *; }
--keep class com.tachibanayu24.ccremote.notification.ApprovalActionReceiver { *; }
--keep class com.tachibanayu24.ccremote.CcRemoteApp { *; }
--keep class com.tachibanayu24.ccremote.MainActivity { *; }
+-keep class com.tachibanayu24.ccnotifier.CcNotifierApp { *; }
+-keep class com.tachibanayu24.ccnotifier.MainActivity { *; }
+-keep class com.tachibanayu24.ccnotifier.notification.CcNotifierMessagingService { *; }
+-keep class com.tachibanayu24.ccnotifier.widget.CcNotifierWidgetReceiver { *; }
+-keep class com.tachibanayu24.ccnotifier.widget.WidgetSyncWorker { *; }
 
 # ============================================================================
 # Compose
 # ============================================================================
-# Compose ships with consumer rules; this is a defensive guard for the
-# ones R8 occasionally drops on minor version mismatches.
 -keep class androidx.compose.runtime.** { *; }
 -keepclassmembers class * {
     @androidx.compose.runtime.Composable <methods>;
 }
-
-# Downloadable Google Fonts via Compose. Consumer rules usually cover this,
-# but keep the public API as a defensive guard so reflection-based provider
-# resolution doesn't break under minify on minor compose-ui version drift.
--keep class androidx.compose.ui.text.googlefonts.** { *; }

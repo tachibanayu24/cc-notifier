@@ -1,0 +1,67 @@
+package com.tachibanayu24.ccnotifier.notification
+
+/** FCM の data メッセージを解釈した結果。Android に依存しない */
+sealed interface FcmEvent {
+    data class Notify(
+        val kind: NotifyKind,
+        val title: String,
+        val body: String,
+        /** 空文字は null にする。null ならタップで自分のアプリを開く */
+        val url: String?,
+        val sessionId: String,
+    ) : FcmEvent
+
+    data class Sync(
+        val sessionId: String,
+        /** working / waiting / idle / ended */
+        val state: String,
+    ) : FcmEvent
+
+    companion object {
+        fun parse(data: Map<String, String>): FcmEvent? {
+            val sessionId = data["session_id"].orEmpty()
+            return when (data["type"]) {
+                "notify" -> {
+                    val kind = NotifyKind.entries.firstOrNull { it.wire == data["kind"] } ?: return null
+                    Notify(
+                        kind = kind,
+                        title = data["title"].orEmpty().ifBlank { "Claude Code" },
+                        body = data["body"].orEmpty(),
+                        url = data["url"]?.takeIf { it.isNotBlank() },
+                        sessionId = sessionId,
+                    )
+                }
+                "sync" -> Sync(sessionId = sessionId, state = data["state"].orEmpty())
+                else -> null
+            }
+        }
+    }
+}
+
+enum class NotifyKind(val wire: String, val notificationId: Int) {
+    Done("done", 1),
+    Wait("wait", 2),
+}
+
+/** 通知の識別子。tag にセッション、id に種類を入れ、同じセッションの同じ種類を上書きする */
+data class NotificationKey(val tag: String, val id: Int)
+
+fun notificationKey(sessionId: String, kind: NotifyKind): NotificationKey =
+    NotificationKey(tag = sessionId, id = kind.notificationId)
+
+sealed interface NotificationAction {
+    data class Show(val event: FcmEvent.Notify, val key: NotificationKey) : NotificationAction
+    data class Cancel(val key: NotificationKey) : NotificationAction
+}
+
+/** 受け取ったイベントに対して、通知をどう出し消しするかを決める */
+fun planNotifications(event: FcmEvent): List<NotificationAction> = when (event) {
+    is FcmEvent.Notify -> buildList {
+        // 完了したら、同じセッションの待機は用済み
+        if (event.kind == NotifyKind.Done) add(NotificationAction.Cancel(notificationKey(event.sessionId, NotifyKind.Wait)))
+        add(NotificationAction.Show(event, notificationKey(event.sessionId, event.kind)))
+    }
+    is FcmEvent.Sync ->
+        if (event.state == "waiting") emptyList()
+        else listOf(NotificationAction.Cancel(notificationKey(event.sessionId, NotifyKind.Wait)))
+}

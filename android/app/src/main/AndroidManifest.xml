@@ -5,16 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
-    <!-- Android 11+ package visibility: PromptInputBar の音声入力ボタンが
-         RecognizerIntent.ACTION_RECOGNIZE_SPEECH を解決できるようにする。 -->
-    <queries>
-        <intent>
-            <action android:name="android.speech.action.RECOGNIZE_SPEECH"/>
-        </intent>
-    </queries>
-
     <application
-        android:name=".CcRemoteApp"
+        android:name=".CcNotifierApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -22,14 +14,14 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.CcRemote"
+        android:theme="@style/Theme.CcNotifier"
         tools:targetApi="35">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.CcRemote">
+            android:theme="@style/Theme.CcNotifier">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -37,7 +29,7 @@
         </activity>
 
         <service
-            android:name=".notification.CcRemoteMessagingService"
+            android:name=".notification.CcNotifierMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
@@ -45,11 +37,7 @@
         </service>
 
         <receiver
-            android:name=".notification.ApprovalActionReceiver"
-            android:exported="false"/>
-
-        <receiver
-            android:name=".widget.CcRemoteWidgetReceiver"
+            android:name=".widget.CcNotifierWidgetReceiver"
             android:exported="false"
             android:label="@string/widget_label">
             <intent-filter>
@@ -57,7 +45,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/cc_remote_widget_info"/>
+                android:resource="@xml/cc_notifier_widget_info"/>
         </receiver>
 
     </application>

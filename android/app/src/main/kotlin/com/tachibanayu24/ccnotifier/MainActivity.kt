@@ -1,0 +1,85 @@
+package com.tachibanayu24.ccnotifier
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.core.content.ContextCompat
+import com.tachibanayu24.ccnotifier.ui.HomeScreen
+import com.tachibanayu24.ccnotifier.ui.MainViewModel
+import com.tachibanayu24.ccnotifier.ui.theme.BgGradientBottom
+import com.tachibanayu24.ccnotifier.ui.theme.BgGradientTop
+import com.tachibanayu24.ccnotifier.ui.theme.CcNotifierTheme
+
+class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModels()
+
+    private val notificationsAllowed = mutableStateOf(true)
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notificationsAllowed.value = granted
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        notificationsAllowed.value = hasNotificationPermission()
+        if (!notificationsAllowed.value) requestNotificationPermission()
+
+        setContent {
+            CcNotifierTheme {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(BgGradientTop, BgGradientBottom))),
+                    color = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                ) {
+                    val state by vm.state.collectAsState()
+                    if (!state.loaded) return@Surface
+                    HomeScreen(
+                        config = state.config,
+                        registration = state.registration,
+                        notificationsAllowed = notificationsAllowed.value,
+                        onSave = vm::save,
+                        onRequestPermission = ::requestNotificationPermission,
+                        onTestNotification = vm::showTestNotification,
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 端末の設定から許可を変えて戻ってきた場合に追従する
+        notificationsAllowed.value = hasNotificationPermission()
+    }
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}

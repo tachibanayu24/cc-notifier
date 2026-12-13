@@ -4,5 +4,5 @@
   DataStore lives under `datastore/`, not `sharedpref`.
 -->
 <full-backup-content>
-    <exclude domain="file" path="datastore/cc_remote_config.preferences_pb" />
+    <exclude domain="file" path="datastore/cc_notifier_config.preferences_pb" />
 </full-backup-content>
