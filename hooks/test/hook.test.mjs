@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { aliveSessionIds, buildEvent, eventFor, findSession, loadConfig, turnStartedAt, workspaceTitle } from '../lib.mjs'
+import { aliveSessionIds, buildEvent, eventFor, findSession, loadConfig, turnStartedAt, waitingTool, workspaceTitle } from '../lib.mjs'
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'cc-notifier-hook.mjs')
 const NOW = 1_800_000_000_000
@@ -17,7 +17,9 @@ beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'cc-notifier-'))
 })
 
-const prompt = (secondsAgo, extra = {}) => ({ type: 'user', timestamp: iso(secondsAgo), message: { content: 'やって' }, ...extra })
+const prompt = (secondsAgo, extra = {}) => ({
+  type: 'user', timestamp: iso(secondsAgo), message: { content: 'やって' }, origin: { kind: 'human' }, ...extra,
+})
 const toolResult = (secondsAgo) => ({
   type: 'user',
   timestamp: iso(secondsAgo),
@@ -30,32 +32,54 @@ function transcript(...entries) {
 }
 
 test('フックの種類ごとに、送る出来事が決まる', () => {
-  assert.equal(eventFor({ hook_event_name: 'SessionStart', source: 'startup' }, false), 'start')
-  assert.equal(eventFor({ hook_event_name: 'UserPromptSubmit' }, false), 'prompt')
-  assert.equal(eventFor({ hook_event_name: 'Stop' }, false), 'stop')
-  assert.equal(eventFor({ hook_event_name: 'SessionEnd' }, false), 'end')
-  assert.equal(eventFor({ hook_event_name: 'PreToolUse' }, false), null)
-  assert.equal(eventFor(null, false), null)
+  assert.equal(eventFor({ hook_event_name: 'SessionStart', source: 'startup' }, null), 'start')
+  assert.equal(eventFor({ hook_event_name: 'UserPromptSubmit' }, null), 'prompt')
+  assert.equal(eventFor({ hook_event_name: 'Stop' }, null), 'stop')
+  assert.equal(eventFor({ hook_event_name: 'SessionEnd' }, null), 'end')
+  assert.equal(eventFor({ hook_event_name: 'PreToolUse' }, null), null)
+  assert.equal(eventFor(null, null), null)
 })
 
 test('圧縮のあとの再開は、セッションの開始として扱わない', () => {
-  assert.equal(eventFor({ hook_event_name: 'SessionStart', source: 'compact' }, false), null)
+  assert.equal(eventFor({ hook_event_name: 'SessionStart', source: 'compact' }, null), null)
 })
 
 test('許可と質問の待ちだけを確認待ちとして送り、入力が無いだけの通知は送らない', () => {
-  const of = (notification_type) => eventFor({ hook_event_name: 'Notification', notification_type }, false)
+  const of = (notification_type) => eventFor({ hook_event_name: 'Notification', notification_type }, null)
   assert.equal(of('permission_prompt'), 'wait')
   assert.equal(of('elicitation_dialog'), 'wait')
   assert.equal(of('idle_prompt'), null)
 })
 
 test('ツールの実行は、確認待ちのあとだけ再開として送る', () => {
-  assert.equal(eventFor({ hook_event_name: 'PostToolUse' }, true), 'resume')
-  assert.equal(eventFor({ hook_event_name: 'PostToolUse' }, false), null)
+  assert.equal(eventFor({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }, ''), 'resume')
+  assert.equal(eventFor({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }, null), null)
+})
+
+test('許可を待っているツールが分かるときは、そのツールが動いたときだけ再開とする', () => {
+  // 並列のツールやサブエージェントのツールが終わっただけでは、本人が答えたことにならない
+  assert.equal(eventFor({ hook_event_name: 'PostToolUse', tool_name: 'Read' }, 'Bash'), null)
+  assert.equal(eventFor({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }, 'Bash'), 'resume')
+})
+
+test('通知の文面から、許可を待っているツールの名前を読む', () => {
+  assert.equal(waitingTool({ message: 'Claude needs your permission to use Bash' }), 'Bash')
+  assert.equal(waitingTool({ message: 'Claude needs your permission to use mcp__x__y.' }), 'mcp__x__y')
+  assert.equal(waitingTool({ message: 'Claude is waiting for your input' }), '')
+  assert.equal(waitingTool({}), '')
 })
 
 test('手番の始まりは、本人の最後の入力の時刻', () => {
   assert.equal(turnStartedAt(transcript(prompt(900), prompt(600), toolResult(5))), NOW - 600_000)
+})
+
+test('バックグラウンドの作業の完了など、本人のものでない入力は、手番の始まりにしない', () => {
+  const notice = prompt(10, { origin: { kind: 'task-notification' }, promptSource: 'system' })
+  assert.equal(turnStartedAt(transcript(prompt(1200), toolResult(30), notice)), NOW - 1_200_000)
+})
+
+test('入力の出どころが記録されていなくても、文字で届いた入力は本人のものとして扱う', () => {
+  assert.equal(turnStartedAt(transcript(prompt(600, { origin: undefined }))), NOW - 600_000)
 })
 
 test('圧縮の要約と、内部の入力は、手番の始まりにしない', () => {
@@ -83,9 +107,31 @@ test('セッションのファイルから、名前と種類が取れる', () =>
   assert.equal(findSession('a', '/nonexistent'), null)
 })
 
+function cleanSessionsDir(...sessions) {
+  const dir = join(tmp, 'clean-sessions')
+  mkdirSync(dir, { recursive: true })
+  sessions.forEach((s, i) => writeFileSync(join(dir, `${i}.json`), JSON.stringify(s)))
+  return dir
+}
+
 test('生きているプロセスのセッションだけを数える', () => {
-  const dir = sessionsDir({ sessionId: 'a', pid: 1 }, { sessionId: 'b', pid: 2 }, { pid: 1 })
-  assert.deepEqual(aliveSessionIds(dir, (pid) => pid === 1), ['a'])
+  const dir = cleanSessionsDir({ sessionId: 'a', pid: 1 }, { sessionId: 'b', pid: 2 }, { pid: 1 })
+  assert.deepEqual(aliveSessionIds(dir, () => new Map([[1, null]])), ['a'])
+})
+
+test('同じ番号を別のプロセスが使い回していたら、生きているとは数えない', () => {
+  const dir = cleanSessionsDir(
+    { sessionId: 'a', pid: 1, procStart: 'Sun Dec 13 03:36:34 2026' },
+    { sessionId: 'b', pid: 2, procStart: 'Sun Dec 13 03:36:34 2026' },
+  )
+  const starts = () => new Map([[1, Date.parse('2026-12-13T03:36:35Z')], [2, Date.parse('2026-12-13T09:00:00Z')]])
+  assert.deepEqual(aliveSessionIds(dir, starts), ['a'])
+})
+
+test('読めないファイルがあるときは、生きているセッションが分からないとする', () => {
+  // 書き換えの途中を読んだだけかもしれない。分かった分だけを送ると、動いているセッションが消される
+  assert.equal(aliveSessionIds(sessionsDir({ sessionId: 'a', pid: 1 }), () => new Map([[1, null]])), null)
+  assert.equal(aliveSessionIds('/nonexistent', () => new Map()), null)
 })
 
 test('cmux のワークスペースの名前を題に使う', () => {
@@ -191,6 +237,46 @@ test('確認待ちのあとのツールの実行だけが、再開として届�
   await runHook(post, tmp)
   assert.deepEqual(received.map((r) => r.body.event), ['wait', 'resume'])
   assert.equal(existsSync(join(tmp, '.cache/cc-notifier/waiting/s1')), false)
+})
+
+test('再開を送れなかったら、次のツールの実行でもう一度送る', async (t) => {
+  let fail = true
+  const events = []
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk) => (body += chunk))
+    req.on('end', () => {
+      const event = JSON.parse(body).event
+      if (event === 'resume' && fail) {
+        res.statusCode = 500
+      } else {
+        events.push(event)
+      }
+      res.end('{}')
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${server.address().port}`)
+  const post = { hook_event_name: 'PostToolUse', session_id: 's1', cwd: '/x', tool_name: 'Bash' }
+  await runHook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: 's1', cwd: '/x', message: 'Claude needs your permission to use Bash' }, tmp)
+  await runHook(post, tmp)
+  fail = false
+  await runHook({ ...post, tool_name: 'Read' }, tmp)
+  await runHook(post, tmp)
+  assert.deepEqual(events, ['wait', 'resume'])
+})
+
+test('セッションの終わりは、ワークスペースの名前を聞かずにすぐ送る', async (t) => {
+  const { server, received, port } = await receiver()
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${port}`)
+  const slow = join(tmp, 'cmux')
+  writeFileSync(slow, '#!/bin/sh\nsleep 2\n', { mode: 0o755 })
+  const started = Date.now()
+  await runHook({ hook_event_name: 'SessionEnd', session_id: 's1', cwd: '/x' }, tmp, { CMUX_WORKSPACE_ID: 'A', CMUX_BUNDLED_CLI_PATH: slow })
+  assert.equal(received[0].body.event, 'end')
+  assert.ok(Date.now() - started < 1500)
 })
 
 test('人が向き合っていないセッションは送らない', async (t) => {

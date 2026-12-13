@@ -58,10 +58,11 @@ export function parseEvent(body: unknown): HookEvent | null {
 }
 
 /** 出来事のあとの状態。null はセッションが無くなったことを表す。 */
-export function stateAfter(event: EventName, current: State | null): State | null {
+export function stateAfter(event: EventName): State | null {
   switch (event) {
     case 'start':
-      return current ?? 'idle'
+      // 始まったばかりのセッションは入力を待っている。手番の途中で落ちたものを再開したときも同じ
+      return 'idle'
     case 'prompt':
     case 'resume':
       return 'working'

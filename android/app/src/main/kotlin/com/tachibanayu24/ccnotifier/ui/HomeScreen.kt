@@ -55,8 +55,9 @@ fun HomeScreen(
         if (it.isNotEmpty() && it.length < MIN_SECRET_LENGTH) "$MIN_SECRET_LENGTH 文字以上にしてください" else null
     }
     val changed = url.trim().trimEnd('/') != config?.backendUrl || secret.trim() != config?.sharedSecret
+    // 登録に失敗したあとは、入力を変えていなくても、もう一度登録できるようにする
     val canSave = url.isNotBlank() && secret.isNotBlank() && urlError == null && secretError == null &&
-        changed && registration != Registration.InProgress
+        (changed || registration is Registration.Failed) && registration != Registration.InProgress
 
     Column(
         modifier = Modifier

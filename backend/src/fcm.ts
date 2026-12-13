@@ -99,38 +99,37 @@ export interface FcmMessage {
 
 /** FCM が、トークンはもう使えないと答えたときに投げる。呼び出し側は、そのトークンを端末の一覧から消す。 */
 export class FcmInvalidTokenError extends Error {
-  constructor(readonly token: string, readonly status: number, readonly detail: string) {
+  readonly token: string
+
+  constructor(token: string, status: number, detail: string) {
     super(`FCM token rejected (${status}): ${detail}`)
+    this.token = token
   }
 }
 
 interface FcmErrorBody {
   error?: {
     status?: string
+    message?: string
     details?: Array<{ errorCode?: string; '@type'?: string }>
   }
 }
 
-function isPermanentlyInvalidToken(status: number, errBody: string): boolean {
-  // 404 は UNREGISTERED（トークンが取り消された、または存在しない）
-  if (status === 404) return true
-  if (status !== 400) return false
-  // 400 の INVALID_ARGUMENT は原因が広いので、error.details[].errorCode が
-  // トークンの問題だと示しているときだけ、使えないトークンとして扱う。
+/**
+ * FCM の失敗が、トークンがもう使えないことを表すか。
+ * 400 の INVALID_ARGUMENT は、本文が大きすぎるなど送る内容の不備でも返る。そこで端末を消すと、
+ * アプリを開き直すまで何も届かなくなるので、トークンのことだと分かるときだけ true にする。
+ */
+export function isPermanentlyInvalidToken(status: number, errBody: string): boolean {
+  let parsed: FcmErrorBody
   try {
-    const parsed = JSON.parse(errBody) as FcmErrorBody
-    const status = parsed.error?.status
-    if (status === 'INVALID_ARGUMENT') {
-      const details = parsed.error?.details ?? []
-      return details.some((d) =>
-        d.errorCode === 'INVALID_ARGUMENT' || d.errorCode === 'UNREGISTERED'
-      )
-    }
-    return false
+    parsed = JSON.parse(errBody) as FcmErrorBody
   } catch (_) {
-    // 本文が JSON でなければ、文言で判断する
-    return /INVALID_ARGUMENT|registration token/i.test(errBody)
+    return status === 404
   }
+  if ((parsed.error?.details ?? []).some((d) => d.errorCode === 'UNREGISTERED')) return true
+  if (status === 404) return true
+  return status === 400 && /registration token/i.test(parsed.error?.message ?? '')
 }
 
 export type FcmEnv = { FCM_SERVICE_ACCOUNT_JSON: string; FCM_PROJECT_ID: string }
