@@ -1,74 +1,69 @@
-# android — claude-code-remote Android アプリ
+# android — cc-notifier の Android アプリ
 
-Kotlin + Jetpack Compose + Material 3 で構築。FCM data push を受信し、ロック画面通知から Approve / Deny を直接タップできる。
+Claude Code のセッションの完了と待機を通知し、ホーム画面のウィジェットでセッションの状態を見せる。スマホからの操作（承認、回答、プロンプト送信）はしない。
 
-## 必要なもの
-
-- Android Studio Ladybug 以降（AGP 8.7+ / Kotlin 2.0+ / Compose Compiler plugin 対応）
-- JDK 17（Android Studio に同梱）
-- Android SDK 26〜35
-- 自分の Android 端末（実機推奨。エミュレータでも FCM は動く）
-- Firebase プロジェクトの `google-services.json`（前段で取得済み）
-
-## セットアップ手順
-
-### 1. Android Studio で開く
+## 構成
 
 ```
-File → Open → claude-code-remote/android を選択
+CcNotifierApp                 通知チャンネル「通知」（ID: notify）を作る
+MainActivity / ui/HomeScreen  1 画面だけ: バックエンドの設定、登録の状態、通知の権限、テスト通知
+notification/
+  CcNotifierMessagingService  FCM の受信と、トークン更新時のデバイス登録
+  FcmEvent                    data メッセージの解釈と、通知の出し消しの決定（Android に依存しない）
+  Notifier                    通知を出す、消す
+widget/
+  CcNotifierWidget            Glance のウィジェット（保存済みの状態を描くだけ）
+  CcNotifierWidgetReceiver    ウィジェットの追加と削除で定期同期を始める、止める
+  WidgetSyncWorker            GET /v1/sessions を取り、ウィジェットの状態に書く
+  WidgetRows                  ウィジェットの行の文言と経過時間の整形（Android に依存しない）
+data/
+  Config                      DataStore に URL、共有シークレット、デバイス ID を保存
+  BackendClient               Ktor のクライアント（POST /v1/devices/register と GET /v1/sessions だけ）
+  Sessions                    GET /v1/sessions の応答の型と解釈
 ```
 
-初回 Sync 時に Gradle wrapper jar が自動生成される。深掘りせず "Trust Project" でそのまま Sync 完了を待つ。
+### FCM の data メッセージ
 
-### 2. `google-services.json` を配置
+| type | 動き |
+| --- | --- |
+| `notify` | `kind`（`done` / `wait`）の通知を出す。同じセッションの同じ種類は上書きし、`done` は同じセッションの `wait` を消す。タップで `url` を開く（空なら自分のアプリ） |
+| `sync` | 通知は出さない。`state` が `waiting` 以外なら、そのセッションの `wait` を消す |
+
+どちらも受け取ったらウィジェットを同期する。ウィジェットは、ほかに追加時と 15 分ごと（WorkManager）に同期する。
+
+## ビルド
+
+システムに Java が無ければ、Android Studio 同梱の JDK を使う。
 
 ```sh
-cp ~/Downloads/google-services.json android/app/google-services.json
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+cd android
+./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # JVM のユニットテスト（app/src/test）
+./gradlew lintDebug
 ```
 
-このファイルは `.gitignore` に登録済みなのでコミットされない（個人用 Firebase プロジェクトの ID + API キーが入っている）。
+### 必要なファイル（どちらも gitignore 済み）
 
-### 3. `local.properties` に backend 設定を書く
-
-`android/local.properties`（AS が自動生成 + gitignored）に以下を追記:
+- `app/google-services.json`: Firebase のコンソールで、パッケージ名 `com.tachibanayu24.ccnotifier` のアプリを登録して取得する
+- `local.properties`: Android SDK の場所と、バックエンドの設定
 
 ```properties
-CC_REMOTE_BACKEND_URL=https://claude-code-remote.<your-subdomain>.workers.dev
-CC_REMOTE_SHARED_SECRET=<backend/.dev.vars の SHARED_SECRET と同じ値>
+sdk.dir=/Users/<you>/Library/Android/sdk
+CC_NOTIFIER_BACKEND_URL=https://<backend のホスト>
+CC_NOTIFIER_SHARED_SECRET=<backend の SHARED_SECRET と同じ値>
 ```
 
-ビルド時に Gradle が読んで `BuildConfig.BACKEND_URL` / `BuildConfig.SHARED_SECRET` に焼き込む。両方セットされていれば、初回起動時に自動で device 登録 → Home 画面直行。
+`CC_NOTIFIER_*` はビルド時に `BuildConfig` に入り、初回起動時に DataStore へコピーされる。空のままなら、アプリの画面で入力する。
 
-未設定（または fork して値を持たない人）の場合は Setup 画面で手動入力できる。
+## 端末に入れる
 
-### 4. ビルド & 実機インストール
+USB デバッグを有効にした端末をつなぎ、次のどちらかで入れる。
 
-USB デバッグを有効にした端末を接続 → AS の Run ボタン（▶︎）でビルド & インストール & 起動。
-
-### 5. 動作確認
-
-ホーム画面で「テスト通知を送る」ボタン → backend が FCM 送信 → 端末に通知が届けば一連の経路 OK。
-
-PC 側で hook 経由の承認待ちが起きると、通知の Approve / Deny ボタンから直接応答できる（アプリ起動なし）。
-
-## アーキテクチャ
-
-```
-MainActivity (Compose)
-  ├─ SetupScreen          初回設定
-  └─ HomeScreen           設定済み時のステータス画面
-
-CcRemoteMessagingService  FCM 受信 → NotificationFactory 呼び出し
-ApprovalActionReceiver    通知ボタン → backend POST
-NotificationFactory       data 種別ごとに通知を組み立てる
-ConfigStore               DataStore Preferences で設定永続化
-BackendClient             Ktor HTTP クライアント
+```sh
+./gradlew installDebug
+# または
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## デザイン方針
-
-- ダークテーマ固定（Material 3, `darkColorScheme`）
-- アクセントカラー: Clawd 風オレンジ `#E76F35`
-- monospace を要所で使用（URL / token / ID）
-- アプリアイコン: ピクセルアート風 Clawd 様シルエット（独自イラスト、Anthropic 公式素材は不使用）
-- セットアップ画面・ホーム画面の冒頭に Clawd ASCII を Compose Text で描画
+起動すると通知の権限を求め、デバイスを登録する。画面の「テスト通知」で、端末内で `notify` と同じ通知を出せる（音なし、短いバイブレーション 1 回）。

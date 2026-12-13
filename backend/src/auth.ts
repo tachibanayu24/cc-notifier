@@ -1,9 +1,8 @@
 import type { Context, Next } from 'hono'
-import type { Bindings } from './types'
 
 async function timingSafeEqual(provided: string, expected: string): Promise<boolean> {
-  // Hash both sides to a fixed length, then compare byte-by-byte. Avoids
-  // length and prefix-time leaks from a naive string compare.
+  // 両方をハッシュにして同じ長さにそろえ、全バイトを比べる。
+  // 文字列をそのまま比べると、長さや一致した先頭の長さが応答時間に出てしまう。
   const enc = new TextEncoder()
   const [a, b] = await Promise.all([
     crypto.subtle.digest('SHA-256', enc.encode(provided)),
@@ -16,7 +15,7 @@ async function timingSafeEqual(provided: string, expected: string): Promise<bool
   return diff === 0
 }
 
-export async function bearerAuth(c: Context<{ Bindings: Bindings }>, next: Next) {
+export async function bearerAuth(c: Context<{ Bindings: { SHARED_SECRET: string } }>, next: Next) {
   const header = c.req.header('Authorization') ?? ''
   const provided = header.startsWith('Bearer ') ? header.slice(7) : ''
   if (!provided || !(await timingSafeEqual(provided, c.env.SHARED_SECRET))) {

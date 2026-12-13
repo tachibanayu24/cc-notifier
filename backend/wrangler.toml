@@ -1,30 +1,20 @@
-name = "claude-code-remote"
+name = "cc-notifier"
 main = "src/index.ts"
 compatibility_date = "2026-05-01"
 
-# D1 database binding.
-# `database_id` is account-specific. If forking this repo, run:
-#   npx wrangler d1 create claude-code-remote
-# and replace the id below with the output.
+# D1 のデータベース。`database_id` はアカウントごとに違う。
+# 自分の環境で動かすときは `npx wrangler d1 create cc-notifier` の出力に置き換える。
 [[d1_databases]]
 binding = "DB"
-database_name = "claude-code-remote"
-database_id = "4c89f4b7-002c-4d4e-8a68-be23ea6a1f0f"
+database_name = "cc-notifier"
+database_id = "23192bf8-6b49-4f73-a61c-179093e86a2b"
 migrations_dir = "migrations"
 
-# Required secrets (set via `wrangler secret put <NAME>`):
-#   SHARED_SECRET            — bearer token shared with PC hook & Android app
-#   FCM_SERVICE_ACCOUNT_JSON — GCP service account JSON for FCM v1
-#   FCM_PROJECT_ID           — GCP project ID for FCM
+# 必要な secret（`wrangler secret put <名前>` で入れる）
+#   SHARED_SECRET            フックと Android アプリが使う bearer トークン
+#   FCM_SERVICE_ACCOUNT_JSON FCM v1 に送るためのサービスアカウントの JSON
+#   FCM_PROJECT_ID           FCM のプロジェクト ID
 
-# Notification timing (ask delay, stop threshold) is sourced from the D1
-# `settings` table (migration 0012). The phone's Settings screen tunes them
-# at runtime — no env var needed. STOP_THRESHOLD_MS is still read by
-# readSettings() as a legacy fallback if the table is missing.
-
-# Workers Observability — invocation logs (CPU time / duration / status / URL を
-# 自動保存し、Dashboard の Logs / Query Builder で後から検索可能)。
-# Free tier: 200k events/日・3 日保持 (現状 24h ≒ 10k req なので余裕)。
 [observability]
 enabled = true
 head_sampling_rate = 1
