@@ -1,6 +1,6 @@
 # backend
 
-Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、セッションの状態を持ち、FCM で Android へ送る。5 分おきの Cron Trigger で、生存の知らせが途絶えたマシンを探す。
+Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、セッションの状態を持ち、FCM で Android へ送る。5 分おきの Cron Trigger で、ハートビートが途絶えたマシンを探す。
 
 ## API
 
@@ -14,7 +14,7 @@ Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、�
 | GET | `/v1/sessions` | ウィジェットがセッションの一覧を取る |
 | POST | `/v1/usage` | PC が、契約ごとの利用枠を送る |
 | GET | `/v1/usage` | ウィジェットが利用枠を取る |
-| POST | `/v1/heartbeat` | 見張るマシンが、生存を知らせる。`{machine}` |
+| POST | `/v1/heartbeat` | 見張るマシンが、ハートビートを送る。`{machine}` |
 | DELETE | `/v1/heartbeat/<マシン名>` | マシンを見張りから外す |
 
 `POST /v1/events` の本文。

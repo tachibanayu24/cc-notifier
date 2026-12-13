@@ -14,14 +14,14 @@ const MIN = 60_000
 const HOUR = 60 * MIN
 const now = 1797140000000
 
-test('マシン名の無い知らせは受け取らない', () => {
+test('マシン名の無いハートビートは受け取らない', () => {
   assert.equal(parseHeartbeat({ machine: 'mini' }), 'mini')
   assert.equal(parseHeartbeat({ machine: '' }), null)
   assert.equal(parseHeartbeat({ machine: 3 }), null)
   assert.equal(parseHeartbeat(null), null)
 })
 
-test('知らせが途絶えたマシンだけを選ぶ', () => {
+test('ハートビートが途絶えたマシンだけを選ぶ', () => {
   const rows = [
     { machine: 'fresh', seen_at: now - 4 * MIN, alerted_at: null },
     { machine: 'edge', seen_at: now - ALERT_AFTER_MS + 1, alerted_at: null },
@@ -30,7 +30,7 @@ test('知らせが途絶えたマシンだけを選ぶ', () => {
   assert.deepEqual(overdue(rows, now).map((r) => r.machine), ['silent'])
 })
 
-test('途絶えを知らせたマシンは、1 日たつまでもう一度知らせない', () => {
+test('途絶えを通知したマシンは、1 日たつまでもう一度通知しない', () => {
   const row = (alertedAgo: number) => ({ machine: 'mini', seen_at: now - 3 * 24 * HOUR, alerted_at: now - alertedAgo })
   assert.deepEqual(overdue([row(REMIND_EVERY_MS - 1)], now), [])
   assert.equal(overdue([row(REMIND_EVERY_MS)], now).length, 1)
@@ -48,7 +48,7 @@ test('途絶えは、対応が要る通知として出す', () => {
   assert.deepEqual(downNotification({ machine: 'mini', seen_at: now - 17 * MIN, alerted_at: null }, now), {
     kind: 'wait',
     title: '[DOWN] mini',
-    body: '17 分、生存の知らせが届いていません',
+    body: 'ハートビートが 17 分途絶えています',
     url: '',
     session_id: 'machine:mini',
   })
@@ -58,7 +58,7 @@ test('戻ったら、同じまとまりの済んだ通知として出す（端�
   assert.deepEqual(upNotification({ machine: 'mini', seen_at: now - 3 * HOUR, alerted_at: now - 2 * HOUR }, now), {
     kind: 'done',
     title: '[UP] mini',
-    body: '3 時間ぶりに、生存の知らせが届きました',
+    body: 'ハートビートが 3 時間ぶりに届きました',
     url: '',
     session_id: 'machine:mini',
   })

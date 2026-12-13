@@ -214,7 +214,7 @@ app.delete('/v1/heartbeat/:machine', async (c) => {
   return c.json({ ok: true, removed: result.meta.changes > 0 })
 })
 
-/** 知らせが途絶えたマシンを通知する。Cron Trigger から呼ばれる */
+/** ハートビートが途絶えたマシンを通知する。Cron Trigger から呼ばれる */
 async function alertSilentMachines(env: Bindings): Promise<void> {
   const now = Date.now()
   const rows = await env.DB.prepare('SELECT machine, seen_at, alerted_at FROM heartbeats').all<MachineRow>()

@@ -10,7 +10,7 @@ database_name = "cc-notifier"
 database_id = "23192bf8-6b49-4f73-a61c-179093e86a2b"
 migrations_dir = "migrations"
 
-# 生存の知らせが途絶えたマシンを探す間隔
+# ハートビートが途絶えたマシンを探す間隔
 [triggers]
 crons = ["*/5 * * * *"]
 
