@@ -9,7 +9,7 @@ export interface UsageWindow {
   scope: string | null
   /** 使った割合。100 を超えることがある */
   used: number
-  /** 枠が戻る時刻（ミリ秒）。分からなければ null */
+  /** 枠がリセットされる時刻（ミリ秒）。分からなければ null */
   resets_at: number | null
 }
 
@@ -73,7 +73,7 @@ export function parseUsage(body: unknown): UsageAccount[] | null {
 
 /** 使った割合がこれらのしきい値に届いたら通知する。残りが少ないときと、使い切ったとき */
 export const ALERT_AT = [90, 100]
-/** 戻る時刻がこれより先へ動いたら、枠が戻ったとみなす。同じ枠でも、取り方によって数分ずれるため */
+/** リセットの時刻がこれより先へ動いたら、枠がリセットされたとみなす。同じ枠でも、取り方によって数分ずれるため */
 const SAME_WINDOW_MS = 10 * 60_000
 
 /** 枠ごとの、通知済みのしきい値。同じ枠で通知を繰り返さないために持つ */
@@ -81,10 +81,10 @@ export type Alerted = Record<string, { level: number; resets_at: number | null }
 
 const windowKey = (account: string, w: UsageWindow) => [account, w.label, w.scope].filter(Boolean).join(':')
 
-/** 前に通知したときから、枠が戻ったか。 */
+/** 前に通知したときから、枠がリセットされたか。 */
 function renewed(before: Alerted[string], w: UsageWindow): boolean {
   if (before.resets_at !== null && w.resets_at !== null) return w.resets_at - before.resets_at > SAME_WINDOW_MS
-  // 戻る時刻が分からないときは、割合で見る。古い控えに戻っただけの小さな下がりは、戻ったとみなさない
+  // リセットの時刻が分からないときは、割合で見る。古い控えに戻っただけの小さな下がりは、戻ったとみなさない
   return w.used < before.level / 2
 }
 
@@ -93,7 +93,7 @@ function renewed(before: Alerted[string], w: UsageWindow): boolean {
  * 通知するのは、その枠でまだ通知していないしきい値に届いたときだけ。
  */
 export function usageAlerts(alerted: Alerted, accounts: UsageAccount[], now: number): { alerts: Notification[]; alerted: Alerted } {
-  // 見えなくなった枠の記録も、枠が戻る時刻までは残す。数字が一時的に取れないだけのことがある
+  // 見えなくなった枠の記録も、枠がリセットされる時刻までは残す。数字が一時的に取れないだけのことがある
   const next: Alerted = Object.fromEntries(
     Object.entries(alerted).filter(([, a]) => a.resets_at === null || a.resets_at > now),
   )
@@ -109,7 +109,7 @@ export function usageAlerts(alerted: Alerted, accounts: UsageAccount[], now: num
         continue
       }
       next[key] = { level, resets_at: w.resets_at }
-      const left = w.resets_at !== null && w.resets_at > now ? `戻るまで ${span(w.resets_at - now)}` : null
+      const left = w.resets_at !== null && w.resets_at > now ? `リセットまで ${span(w.resets_at - now)}` : null
       alerts.push({
         kind: 'wait',
         title: `[${level}%] ${[account.name, w.label, w.scope].filter(Boolean).join(' ')}`,
