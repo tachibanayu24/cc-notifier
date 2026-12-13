@@ -18,6 +18,10 @@ export interface UsageAccount {
   plan: string | null
   windows: UsageWindow[]
   extras: { label: string; value: string }[]
+  /** 数字をそのまま信じてはいけない事情（止められている、取り直せない、など）。無ければ項目ごと省く */
+  notice?: string
+  /** 数字を取った時刻（ミリ秒）。分からなければ項目ごと省く */
+  updated_at?: number
 }
 
 const MAX_ACCOUNTS = 12
@@ -47,6 +51,8 @@ export function parseUsage(body: unknown): UsageAccount[] | null {
   for (const raw of list(raws).slice(0, MAX_ACCOUNTS)) {
     const name = text(raw.name)
     if (!name) continue
+    const notice = text(raw.notice)
+    const updatedAt = number(raw.updated_at)
     accounts.push({
       name,
       plan: text(raw.plan),
@@ -58,38 +64,60 @@ export function parseUsage(body: unknown): UsageAccount[] | null {
         .map((e) => ({ label: text(e.label), value: text(e.value) }))
         .filter((e): e is { label: string; value: string } => e.label !== null && e.value !== null)
         .slice(0, MAX_ITEMS),
+      ...(notice === null ? {} : { notice }),
+      ...(updatedAt === null ? {} : { updated_at: Math.round(updatedAt) }),
     })
   }
   return accounts
 }
 
-/** 使った割合がこれらを越えたときに知らせる。残りが少ないときと、使い切ったとき */
+/** 使った割合がこれらのしきい値に届いたら通知する。残りが少ないときと、使い切ったとき */
 export const ALERT_AT = [90, 100]
+/** 戻る時刻がこれより先へ動いたら、枠が戻ったとみなす。同じ枠でも、取り方によって数分ずれるため */
+const SAME_WINDOW_MS = 10 * 60_000
+
+/** 枠ごとの、通知済みのしきい値。同じ枠で通知を繰り返さないために持つ */
+export type Alerted = Record<string, { level: number; resets_at: number | null }>
 
 const windowKey = (account: string, w: UsageWindow) => [account, w.label, w.scope].filter(Boolean).join(':')
 
+/** 前に通知したときから、枠が戻ったか。 */
+function renewed(before: Alerted[string], w: UsageWindow): boolean {
+  if (before.resets_at !== null && w.resets_at !== null) return w.resets_at - before.resets_at > SAME_WINDOW_MS
+  // 戻る時刻が分からないときは、割合で見る。古い控えに戻っただけの小さな下がりは、戻ったとみなさない
+  return w.used < before.level / 2
+}
+
 /**
- * 前の数字からいまの数字までのあいだに、境を越えた枠の通知。
- * 枠が戻ると割合が下がるので、次に越えたときにまた知らせる。
+ * いまの数字で出す通知と、次に渡す通知済みの記録。
+ * 通知するのは、その枠でまだ通知していないしきい値に届いたときだけ。
  */
-export function usageAlerts(prev: UsageAccount[], next: UsageAccount[], now: number): Notification[] {
-  const before = new Map(prev.flatMap((a) => a.windows.map((w) => [windowKey(a.name, w), w.used] as const)))
+export function usageAlerts(alerted: Alerted, accounts: UsageAccount[], now: number): { alerts: Notification[]; alerted: Alerted } {
+  // 見えなくなった枠の記録も、枠が戻る時刻までは残す。数字が一時的に取れないだけのことがある
+  const next: Alerted = Object.fromEntries(
+    Object.entries(alerted).filter(([, a]) => a.resets_at === null || a.resets_at > now),
+  )
   const alerts: Notification[] = []
-  for (const account of next) {
+  for (const account of accounts) {
     for (const w of account.windows) {
-      const was = before.get(windowKey(account.name, w))
-      if (was === undefined) continue
-      const crossed = ALERT_AT.filter((at) => was < at && at <= w.used).pop()
-      if (crossed === undefined) continue
+      const key = windowKey(account.name, w)
+      const before = alerted[key]
+      const done = before && !renewed(before, w) ? before.level : 0
+      const level = ALERT_AT.filter((at) => at <= w.used).pop() ?? 0
+      if (level <= done) {
+        if (before && done === 0) delete next[key]
+        continue
+      }
+      next[key] = { level, resets_at: w.resets_at }
       const left = w.resets_at !== null && w.resets_at > now ? `戻るまで ${span(w.resets_at - now)}` : null
       alerts.push({
         kind: 'wait',
-        title: `[${crossed}%] ${[account.name, w.label, w.scope].filter(Boolean).join(' ')}`,
-        body: [crossed >= 100 ? '枠を使い切りました' : null, left].filter(Boolean).join('。') || `${crossed}% を使いました`,
+        title: `[${level}%] ${[account.name, w.label, w.scope].filter(Boolean).join(' ')}`,
+        body: [level >= 100 ? '枠を使い切りました' : null, left].filter(Boolean).join('。') || `${level}% を使いました`,
         url: '',
-        session_id: `usage:${windowKey(account.name, w)}`,
+        session_id: `usage:${key}`,
       })
     }
   }
-  return alerts
+  return { alerts, alerted: next }
 }
