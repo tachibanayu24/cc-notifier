@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">cc-notifier</string>
-    <string name="widget_label">cc-notifier</string>
-    <string name="widget_description">Claude Code のセッション</string>
+    <string name="widget_label">セッション</string>
+    <string name="widget_description">Claude Code のセッションの状態</string>
+    <string name="usage_widget_label">利用枠</string>
+    <string name="usage_widget_description">契約ごとの利用枠</string>
 </resources>

@@ -12,6 +12,8 @@ Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、�
 | POST | `/v1/devices/register` | Android が FCM のトークンを登録する。`{device_id, fcm_token, name}` |
 | POST | `/v1/events` | フックが出来事を送る |
 | GET | `/v1/sessions` | ウィジェットがセッションの一覧を取る |
+| POST | `/v1/usage` | PC が、契約ごとの利用枠を送る |
+| GET | `/v1/usage` | ウィジェットが利用枠を取る |
 
 `POST /v1/events` の本文。
 
@@ -44,6 +46,20 @@ Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、�
 }
 ```
 
+`POST /v1/usage` の本文。`GET /v1/usage` は、これに `now` と `updated_at` を足して返す。
+
+```json
+{
+  "accounts": [
+    {"name": "claude", "plan": "Max",
+     "windows": [{"label": "7d", "scope": "Fable", "used": 41, "resets_at": 1797616800000}],
+     "extras": [{"label": "credits", "value": "62,274"}]}
+  ]
+}
+```
+
+`label` は枠の長さ（`5h`、`7d`）、`scope` は枠の対象（モデルの名前など。全体の枠なら null）、`used` は使った割合、`resets_at` は枠が戻る時刻（ミリ秒）。`plan`、`scope`、`resets_at`、`extras` は省ける。
+
 FCM で送るのは data メッセージだけ。
 
 | `type` | 中身 | 優先度 |
@@ -68,6 +84,6 @@ npm run deploy
 ## 確かめる
 
 ```sh
-npm test           # 判断の部分（src/events.ts）のテスト
+npm test           # 判断の部分（src/events.ts、src/usage.ts）のテスト
 npm run typecheck
 ```

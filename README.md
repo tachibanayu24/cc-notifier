@@ -1,6 +1,6 @@
 # cc-notifier
 
-Claude Code のセッションが終わったとき、許可や質問で止まったときに、Android へ通知する。通知をタップすると、Claude アプリでそのセッションが開く。ホーム画面のウィジェットには、動いているセッションの状態を出す。
+Claude Code のセッションが終わったとき、許可や質問で止まったときに、Android へ通知する。通知をタップすると、Claude アプリでそのセッションが開く。ホーム画面のウィジェットには、動いているセッションの状態と、契約ごとの利用枠を出す。
 
 操作（承認、入力、セッションの終了）はしない。それは Claude Code の Remote Control に任せる。
 
@@ -12,7 +12,7 @@ flowchart LR
     CC["Claude Code"] -. "フック" .-> HK["hooks/cc-notifier-hook.mjs"]
   end
   subgraph CF["Cloudflare Workers"]
-    API["backend（Hono）"] <--> D1[("D1<br/>devices / sessions")]
+    API["backend（Hono）"] <--> D1[("D1<br/>devices / sessions / usage")]
   end
   subgraph PHONE["Android"]
     SVC["FCM の受信"] --> NOTI["通知"]
@@ -20,7 +20,7 @@ flowchart LR
   end
   HK -- "POST /v1/events" --> API
   API -- "FCM（data メッセージ）" --> SVC
-  WG -- "GET /v1/sessions" --> API
+  WG -- "GET /v1/sessions、/v1/usage" --> API
   NOTI -- "タップ" --> APP["Claude アプリ<br/>claude.ai/code/session_…"]
 ```
 
@@ -49,6 +49,12 @@ flowchart LR
 - マシンが 2 台以上あるときだけ、通知の題とウィジェットにマシン名を出す
 - 終了の出来事を送れずに落ちたセッションは、同じマシンの次の出来事に付いてくる「生きているセッションの一覧」で消える
 - `claude -p` のような、人が向き合っていないセッションは送らない
+
+## 利用枠
+
+利用枠のウィジェットは、契約（Claude Code、Codex など）ごとに、枠の使った割合、戻るまでの残り時間、いまの調子で使い続けたときの見込みを出す。
+
+数字は、PC の側で集めて `POST /v1/usage` へ送る。このリポジトリには集める仕組みを入れていない。本文の形は [backend/README.md](backend/README.md) にある。バックエンドは、内容が変わったときだけ書き込む。
 
 ## セットアップ
 

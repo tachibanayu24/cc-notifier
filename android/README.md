@@ -1,6 +1,6 @@
 # android — cc-notifier の Android アプリ
 
-Claude Code のセッションの完了と待機を通知し、ホーム画面のウィジェットでセッションの状態を見せる。スマホからの操作（承認、回答、プロンプト送信）はしない。
+Claude Code のセッションの完了と待機を通知し、ホーム画面のウィジェットでセッションの状態と契約ごとの利用枠を見せる。スマホからの操作（承認、回答、プロンプト送信）はしない。
 
 ## 構成
 
@@ -12,14 +12,19 @@ notification/
   FcmEvent                    data メッセージの解釈と、通知の出し消しの決定（Android に依存しない）
   Notifier                    通知を出す、消す
 widget/
-  CcNotifierWidget            Glance のウィジェット（保存済みの状態を描くだけ）
-  CcNotifierWidgetReceiver    ウィジェットの追加と削除で定期同期を始める、止める
-  WidgetSyncWorker            GET /v1/sessions を取り、ウィジェットの状態に書く
-  WidgetRows                  ウィジェットの行の文言と経過時間の整形（Android に依存しない）
+  CcNotifierWidget            セッションのウィジェット（保存済みの状態を描くだけ）
+  UsageWidget                 利用枠のウィジェット（同上）
+  WidgetStyle                 2 つのウィジェットに共通の見た目（配色、枠、見出し）
+  CcNotifierWidgetReceiver    ウィジェットの追加で定期同期を始める
+  UsageWidgetReceiver         同上
+  WidgetSyncWorker            置かれているウィジェットの分だけ GET /v1/sessions、/v1/usage を取り、状態に書く
+  WidgetRows                  セッションの行の文言と経過時間の整形（Android に依存しない）
+  UsageRows                   利用枠の行の文言、ゲージ、見込みの計算（Android に依存しない）
 data/
   Config                      DataStore に URL、共有シークレット、デバイス ID を保存
-  BackendClient               Ktor のクライアント（POST /v1/devices/register と GET /v1/sessions だけ）
+  BackendClient               Ktor のクライアント（POST /v1/devices/register、GET /v1/sessions、GET /v1/usage）
   Sessions                    GET /v1/sessions の応答の型と解釈
+  Usage                       GET /v1/usage の応答の型と解釈
 ```
 
 ### FCM の data メッセージ

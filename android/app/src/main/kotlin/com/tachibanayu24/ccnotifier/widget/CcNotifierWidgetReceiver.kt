@@ -5,10 +5,13 @@ import android.content.Context
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 
-/** ウィジェットの入口。置かれたら定期同期を始め、最後の 1 つが外されたら止める */
-class CcNotifierWidgetReceiver : GlanceAppWidgetReceiver() {
-
+/** セッションのウィジェットの入口 */
+class CcNotifierWidgetReceiver : SyncingWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = CcNotifierWidget()
+}
+
+/** ウィジェットが置かれたら定期同期を始め、どのウィジェットも無くなったら止める */
+abstract class SyncingWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
@@ -23,6 +26,7 @@ class CcNotifierWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
-        WidgetSyncWorker.cancelPeriodic(context)
+        // 止めるかどうかは、次の同期が置かれているウィジェットを数えて決める
+        WidgetSyncWorker.enqueueOnce(context)
     }
 }

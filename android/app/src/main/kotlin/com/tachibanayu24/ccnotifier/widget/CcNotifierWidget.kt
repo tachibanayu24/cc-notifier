@@ -72,25 +72,6 @@ class CcNotifierWidget : GlanceAppWidget() {
 
 internal val STATE_JSON_KEY = stringPreferencesKey("widget_state_json")
 
-// 端末の画面のような見た目にする。配色は Tokyo Night（Glance からは Material のテーマを参照できないので固定）
-private val Frame = Color(0xFF3B4261)
-private val Panel = Color(0xFF1A1B26)
-private val Rule = Color(0xFF292E42)
-private val WaitingTint = Color(0xFF2E2A2D)
-private val Orange = Color(0xFFFF9E64)
-private val Ink = Color(0xFFC0CAF5)
-private val Muted = Color(0xFF737AA2)
-private val WorkingColor = Color(0xFF9ECE6A)
-private val WaitingColor = Color(0xFFE0AF68)
-private val IdleColor = Color(0xFF565F89)
-
-private fun mono(color: Color, size: Int, bold: Boolean = false) = TextStyle(
-    color = ColorProvider(color),
-    fontFamily = FontFamily.Monospace,
-    fontSize = size.sp,
-    fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-)
-
 private fun colorOf(state: SessionState) = when (state) {
     SessionState.Working -> WorkingColor
     SessionState.Waiting -> WaitingColor
@@ -99,60 +80,21 @@ private fun colorOf(state: SessionState) = when (state) {
 
 @Composable
 private fun WidgetUi(state: WidgetState) {
-    // 外側の箱の色が、1dp の枠線になる
-    Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .background(ColorProvider(Frame))
-            .cornerRadius(14.dp)
-            .padding(1.dp),
-    ) {
-        Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(ColorProvider(Panel))
-                .cornerRadius(13.dp),
-        ) {
-            Header(state)
-            Rule()
-            if (state.rows.isEmpty()) EmptyBody() else Body(state.rows)
-        }
+    WidgetFrame {
+        Header(state)
+        Rule()
+        if (state.rows.isEmpty()) EmptyBody("\$ no sessions") else Body(state.rows)
     }
-}
-
-private fun openAppIntent(context: Context) = Intent(context, MainActivity::class.java)
-    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-
-@Composable
-private fun Rule() {
-    Box(modifier = GlanceModifier.fillMaxWidth().height(1.dp).background(ColorProvider(Rule)), content = {})
 }
 
 /** 見出し。左に状態ごとの件数、右に最後に同期した時刻 */
 @Composable
 private fun Header(state: WidgetState) {
-    val context = LocalContext.current
     val summary = summarize(state.rows)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clickable(actionStartActivity(openAppIntent(context))),
-    ) {
-        Image(
-            provider = ImageProvider(R.drawable.ic_clawd),
-            contentDescription = "cc-notifier",
-            colorFilter = ColorFilter.tint(ColorProvider(Orange)),
-            modifier = GlanceModifier.size(18.dp),
-        )
-        Spacer(GlanceModifier.width(8.dp))
+    HeaderBar(state.lastSyncMs) {
         Count(summary.waiting, "WAIT", WaitingColor)
         Count(summary.working, "RUN", WorkingColor)
         Count(summary.idle, "IDLE", IdleColor)
-        Box(contentAlignment = Alignment.CenterEnd, modifier = GlanceModifier.defaultWeight()) {
-            Text(text = formatSyncTime(state.lastSyncMs), maxLines = 1, style = mono(Muted, 10))
-        }
     }
 }
 
@@ -168,13 +110,6 @@ private fun Count(count: Int, label: String, color: Color) {
         Spacer(GlanceModifier.width(3.dp))
         Text(text = label, maxLines = 1, style = mono(Muted, 9))
         Spacer(GlanceModifier.width(8.dp))
-    }
-}
-
-@Composable
-private fun EmptyBody() {
-    Box(contentAlignment = Alignment.Center, modifier = GlanceModifier.fillMaxSize()) {
-        Text(text = "$ no sessions", style = mono(Muted, 11))
     }
 }
 

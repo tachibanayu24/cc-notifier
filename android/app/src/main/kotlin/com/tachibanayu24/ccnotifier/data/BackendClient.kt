@@ -60,6 +60,12 @@ class BackendClient(private val config: Config) {
         SessionsJson.parse(res.bodyAsText())
     }
 
+    suspend fun getUsage(): Result<UsageResponse> = runCatching {
+        val res = http.get("${config.backendUrl}/v1/usage")
+        res.ensureSuccess()
+        UsageJson.parse(res.bodyAsText())
+    }
+
     private fun HttpResponse.ensureSuccess() {
         if (!status.isSuccess()) throw BackendException("HTTP ${status.value}")
     }
