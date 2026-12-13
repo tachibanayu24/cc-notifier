@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { bearerAuth } from './auth'
 import { notificationFor, orderSessions, parseEvent, stateAfter, type State } from './events'
 import { FcmInvalidTokenError, sendFcm, type FcmEnv, type FcmPriority } from './fcm'
+import { parseUsage } from './usage'
 
 type Bindings = FcmEnv & { DB: D1Database; SHARED_SECRET: string }
 
@@ -133,6 +134,32 @@ app.get('/v1/sessions', async (c) => {
     db.prepare('DELETE FROM sessions WHERE updated_at < ?').bind(now - STALE_AFTER_MS).run().catch(() => {}),
   )
   return c.json({ now, sessions: orderSessions(rows.results ?? []) })
+})
+
+app.post('/v1/usage', async (c) => {
+  const accounts = parseUsage(await c.req.json().catch(() => null))
+  if (!accounts) return c.json({ error: 'invalid usage' }, 400)
+  const json = JSON.stringify(accounts)
+  // 数字が変わっていなければ書かない。5 分おきに届くので、D1 の書き込みを増やさないため
+  const current = await c.env.DB.prepare('SELECT accounts FROM usage WHERE id = 1').first<{ accounts: string }>()
+  const changed = current?.accounts !== json
+  if (changed) {
+    await c.env.DB.prepare(
+      `INSERT INTO usage (id, accounts, updated_at) VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET accounts = excluded.accounts, updated_at = excluded.updated_at`,
+    )
+      .bind(json, Date.now())
+      .run()
+  }
+  return c.json({ ok: true, changed })
+})
+
+app.get('/v1/usage', async (c) => {
+  const row = await c.env.DB.prepare('SELECT accounts, updated_at FROM usage WHERE id = 1').first<{
+    accounts: string
+    updated_at: number
+  }>()
+  return c.json({ now: Date.now(), updated_at: row?.updated_at ?? null, accounts: row ? JSON.parse(row.accounts) : [] })
 })
 
 export default app
