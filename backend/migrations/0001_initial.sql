@@ -1,3 +1,4 @@
+-- 通知を受け取る端末
 CREATE TABLE devices (
   id            TEXT PRIMARY KEY,
   fcm_token     TEXT NOT NULL,
@@ -5,28 +6,15 @@ CREATE TABLE devices (
   registered_at INTEGER NOT NULL
 );
 
-CREATE TABLE approvals (
-  id            TEXT PRIMARY KEY,
-  session_id    TEXT NOT NULL,
-  cwd           TEXT NOT NULL,
-  project_name  TEXT NOT NULL,
-  tool_name     TEXT NOT NULL,
-  tool_input    TEXT NOT NULL,
-  status        TEXT NOT NULL CHECK(status IN ('pending','allow','deny','ask','expired')),
-  reason        TEXT,
-  created_at    INTEGER NOT NULL,
-  resolved_at   INTEGER,
-  resolved_by   TEXT
-);
-CREATE INDEX idx_approvals_status ON approvals(status, created_at);
-
-CREATE TABLE notifications (
-  id            TEXT PRIMARY KEY,
-  session_id    TEXT NOT NULL,
-  cwd           TEXT NOT NULL,
-  project_name  TEXT NOT NULL,
-  kind          TEXT NOT NULL,
-  title         TEXT NOT NULL,
-  body          TEXT,
-  created_at    INTEGER NOT NULL
+-- 動いているセッション。フックの出来事で更新し、終わったら行を消す
+CREATE TABLE sessions (
+  session_id TEXT PRIMARY KEY,
+  machine    TEXT NOT NULL,
+  workspace  TEXT,
+  name       TEXT,
+  cwd        TEXT NOT NULL,
+  url        TEXT,
+  state      TEXT NOT NULL CHECK(state IN ('working','waiting','idle')),
+  since      INTEGER NOT NULL,  -- いまの状態になった時刻（ミリ秒）
+  updated_at INTEGER NOT NULL   -- 最後に出来事が届いた時刻（ミリ秒）
 );

@@ -1,11 +1,11 @@
-# Local dev secrets used by `wrangler dev`. Copy to `.dev.vars` and fill in.
-# Production secrets are set via `wrangler secret put <NAME>` (do NOT commit).
+# `wrangler dev` が読む手元の secret。`.dev.vars` に写して値を入れる。
+# 本番の secret は `wrangler secret put <名前>` で入れる（コミットしない）。
 
-# 32-byte hex string. Generate with: openssl rand -hex 32
+# 32 バイトの 16 進文字列。作り方: openssl rand -hex 32
 SHARED_SECRET=replace_me
 
-# GCP project ID that owns the FCM project.
+# FCM のプロジェクト ID
 FCM_PROJECT_ID=your-gcp-project-id
 
-# Service account JSON (single line). Download from GCP console → IAM → Service accounts.
+# サービスアカウントの JSON（1 行で）
 FCM_SERVICE_ACCOUNT_JSON={"type":"service_account","project_id":"...","private_key":"...","client_email":"..."}

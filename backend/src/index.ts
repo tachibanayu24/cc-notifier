@@ -1,14 +1,23 @@
 import { Hono } from 'hono'
 import { bearerAuth } from './auth'
-import approvals from './routes/approvals'
-import devices from './routes/devices'
-import hooks from './routes/hooks'
-import prompts from './routes/prompts'
-import questions from './routes/questions'
-import sessions from './routes/sessions'
-import settings from './routes/settings'
-import wait from './routes/wait'
-import type { Bindings } from './types'
+import { notificationFor, orderSessions, parseEvent, stateAfter, type State } from './events'
+import { FcmInvalidTokenError, sendFcm, type FcmEnv, type FcmPriority } from './fcm'
+
+type Bindings = FcmEnv & { DB: D1Database; SHARED_SECRET: string }
+
+interface SessionRow {
+  session_id: string
+  machine: string
+  workspace: string | null
+  name: string | null
+  cwd: string
+  url: string | null
+  state: State
+  since: number
+}
+
+/** 出来事が届かなくなったセッションを消すまでの時間。落ちたマシンの行を残さないため */
+const STALE_AFTER_MS = 7 * 24 * 3600 * 1000
 
 const app = new Hono<{ Bindings: Bindings }>()
 
@@ -16,15 +25,114 @@ app.get('/health', (c) => c.json({ ok: true, ts: Date.now() }))
 
 app.use('/v1/*', bearerAuth)
 
-app.route('/v1/devices', devices)
-app.route('/v1/approvals', approvals)
-app.route('/v1/questions', questions)
-app.route('/v1/hook', hooks)
-app.route('/v1/sessions', sessions)
-app.route('/v1/settings', settings)
-app.route('/v1/wait', wait)
-// `prompts` declares both `/sessions/:sid/prompts*` and `/prompts/:id/...`
-// shapes, so it mounts at the v1 root rather than under a sub-prefix.
-app.route('/v1', prompts)
+app.post('/v1/devices/register', async (c) => {
+  const body = await c.req.json<{ device_id?: string; fcm_token?: string; name?: string }>().catch(() => null)
+  if (!body?.device_id || !body.fcm_token) {
+    return c.json({ error: 'device_id and fcm_token required' }, 400)
+  }
+  // アプリを入れ直すと device_id が変わるので、同じトークンの古い行を消す
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM devices WHERE fcm_token = ? AND id != ?').bind(body.fcm_token, body.device_id),
+    c.env.DB.prepare(
+      `INSERT INTO devices (id, fcm_token, name, registered_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET fcm_token = excluded.fcm_token, name = excluded.name,
+                                     registered_at = excluded.registered_at`,
+    ).bind(body.device_id, body.fcm_token, body.name ?? null, Date.now()),
+  ])
+  return c.json({ ok: true })
+})
+
+/** 登録されている全端末へ送る。FCM が無効と答えたトークンは消す。返り値は届けられた件数。 */
+async function push(env: Bindings, data: Record<string, string>, priority: FcmPriority): Promise<number> {
+  const rows = await env.DB.prepare('SELECT fcm_token FROM devices').all<{ fcm_token: string }>()
+  const tokens = (rows.results ?? []).map((r) => r.fcm_token)
+  const results = await Promise.allSettled(tokens.map((token) => sendFcm(env, { token, data }, priority)))
+  const invalid: string[] = []
+  let sent = 0
+  for (const r of results) {
+    if (r.status === 'fulfilled') sent++
+    else if (r.reason instanceof FcmInvalidTokenError) invalid.push(r.reason.token)
+    else console.error('FCM send failed', r.reason instanceof Error ? r.reason.message : r.reason)
+  }
+  if (invalid.length > 0) {
+    await env.DB.prepare(`DELETE FROM devices WHERE fcm_token IN (${invalid.map(() => '?').join(',')})`)
+      .bind(...invalid)
+      .run()
+  }
+  return sent
+}
+
+app.post('/v1/events', async (c) => {
+  const event = parseEvent(await c.req.json().catch(() => null))
+  if (!event) return c.json({ error: 'invalid event' }, 400)
+  const db = c.env.DB
+  const now = Date.now()
+
+  const current = await db
+    .prepare('SELECT state, workspace, name, url FROM sessions WHERE session_id = ?')
+    .bind(event.session_id)
+    .first<Pick<SessionRow, 'state' | 'workspace' | 'name' | 'url'>>()
+  const state = stateAfter(event.event, current?.state ?? null)
+
+  const writes: D1PreparedStatement[] = []
+  if (state === null) {
+    writes.push(db.prepare('DELETE FROM sessions WHERE session_id = ?').bind(event.session_id))
+  } else {
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO sessions (session_id, machine, workspace, name, cwd, url, state, since, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+           ON CONFLICT(session_id) DO UPDATE SET
+             machine = excluded.machine, workspace = excluded.workspace, name = excluded.name,
+             cwd = excluded.cwd, url = excluded.url, updated_at = excluded.updated_at,
+             since = CASE WHEN sessions.state = excluded.state THEN sessions.since ELSE excluded.since END,
+             state = excluded.state`,
+        )
+        .bind(event.session_id, event.machine, event.workspace, event.name, event.cwd, event.url, state, now),
+    )
+  }
+  if (event.alive) {
+    // そのマシンでもう動いていないセッション（落ちて、終了の出来事を送れなかったもの）を消す
+    const alive = state === null ? event.alive.filter((id) => id !== event.session_id) : [...event.alive, event.session_id]
+    writes.push(
+      db
+        .prepare(`DELETE FROM sessions WHERE machine = ? AND session_id NOT IN (${alive.map(() => '?').join(',') || "''"})`)
+        .bind(event.machine, ...alive),
+    )
+  }
+  const results = await db.batch(writes)
+  const removedOthers = event.alive ? (results[results.length - 1]?.meta.changes ?? 0) > 0 : false
+
+  const machines = await db.prepare('SELECT COUNT(DISTINCT machine) AS n FROM sessions').first<{ n: number }>()
+  const notification = notificationFor(event, machines?.n ?? 1)
+  const changed =
+    removedOthers ||
+    state !== (current?.state ?? null) ||
+    (state !== null &&
+      (event.workspace !== (current?.workspace ?? null) || event.name !== (current?.name ?? null) || event.url !== (current?.url ?? null)))
+
+  let pushed = 0
+  if (notification) {
+    pushed = await push(c.env, { type: 'notify', ...notification }, 'high')
+  } else if (changed) {
+    // 通知は出さず、ウィジェットを更新させる。寝ている端末を起こすほどではないので通常の優先度
+    pushed = await push(c.env, { type: 'sync', session_id: event.session_id, state: state ?? 'ended' }, 'normal')
+  }
+  return c.json({ ok: true, state, notified: notification !== null, pushed })
+})
+
+app.get('/v1/sessions', async (c) => {
+  const db = c.env.DB
+  const now = Date.now()
+  const rows = await db
+    .prepare('SELECT session_id, machine, workspace, name, cwd, url, state, since FROM sessions WHERE updated_at >= ?')
+    .bind(now - STALE_AFTER_MS)
+    .all<SessionRow>()
+  c.executionCtx.waitUntil(
+    db.prepare('DELETE FROM sessions WHERE updated_at < ?').bind(now - STALE_AFTER_MS).run().catch(() => {}),
+  )
+  return c.json({ now, sessions: orderSessions(rows.results ?? []) })
+})
 
 export default app

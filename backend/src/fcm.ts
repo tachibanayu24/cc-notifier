@@ -138,10 +138,10 @@ function isPermanentlyInvalidToken(status: number, errBody: string): boolean {
   }
 }
 
-export async function sendFcm(
-  env: { FCM_SERVICE_ACCOUNT_JSON: string; FCM_PROJECT_ID: string },
-  message: FcmMessage
-): Promise<void> {
+export type FcmEnv = { FCM_SERVICE_ACCOUNT_JSON: string; FCM_PROJECT_ID: string }
+export type FcmPriority = 'high' | 'normal'
+
+export async function sendFcm(env: FcmEnv, message: FcmMessage, priority: FcmPriority): Promise<void> {
   const accessToken = await getAccessToken(env)
   const url = `https://fcm.googleapis.com/v1/projects/${env.FCM_PROJECT_ID}/messages:send`
   const res = await fetch(url, {
@@ -150,15 +150,9 @@ export async function sendFcm(
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    // data-only メッセージは Android で normal priority がデフォルト → Doze 中は
-    // バッチ遅延され、アプリを開くまで届かない事象が起きる。HIGH に上げて
-    // 端末を wake させ、kill 状態の MessagingService も叩く。
-    body: JSON.stringify({
-      message: {
-        ...message,
-        android: { priority: 'high' },
-      },
-    }),
+    // data だけのメッセージは、通常の優先度だと Doze 中にまとめて遅れて届く。
+    // 通知として出すものは high にして、端末を起こしてすぐ届ける。
+    body: JSON.stringify({ message: { ...message, android: { priority } } }),
   })
   if (res.ok) return
   const err = await res.text()
