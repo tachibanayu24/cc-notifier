@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  allowBackup is false in the manifest so this is belt-and-braces.
-  DataStore lives under `datastore/`, not `sharedpref`.
+  マニフェストで allowBackup を false にしているので、これは念のための指定。
+  共有シークレットを持つ DataStore のファイルを、バックアップから外す。
 -->
 <full-backup-content>
     <exclude domain="file" path="datastore/cc_notifier_config.preferences_pb" />

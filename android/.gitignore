@@ -12,5 +12,5 @@ captures/
 *.aab
 *.keystore
 
-# Firebase config — provide via your own Firebase project
+# Firebase の設定。自分のプロジェクトのものを置く
 app/google-services.json

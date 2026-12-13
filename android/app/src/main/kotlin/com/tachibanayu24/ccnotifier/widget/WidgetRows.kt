@@ -60,3 +60,29 @@ fun buildWidgetRows(res: SessionsResponse): List<WidgetRow> {
 
 private fun lastDirName(cwd: String): String =
     cwd.trimEnd('/').substringAfterLast('/').ifEmpty { cwd }
+
+/** 状態ごとの件数。見出しに出す */
+data class StateSummary(val working: Int, val waiting: Int, val idle: Int)
+
+fun summarize(rows: List<WidgetRow>) = StateSummary(
+    working = rows.count { it.state == SessionState.Working },
+    waiting = rows.count { it.state == SessionState.Waiting },
+    idle = rows.count { it.state == SessionState.Idle },
+)
+
+/** 行の先頭に出す札。等幅で縦がそろうように 4 文字にする */
+fun stateLabel(state: SessionState): String = when (state) {
+    SessionState.Working -> "RUN "
+    SessionState.Waiting -> "WAIT"
+    SessionState.Idle -> "IDLE"
+}
+
+fun formatClock(hour: Int, minute: Int): String = "%02d:%02d".format(hour, minute)
+
+/** 最後に同期した時刻。まだ同期していなければ `--:--` */
+fun formatSyncTime(lastSyncMs: Long): String {
+    if (lastSyncMs <= 0L) return "--:--"
+    val at = java.time.Instant.ofEpochMilli(lastSyncMs).atZone(java.time.ZoneId.systemDefault())
+    return formatClock(at.hour, at.minute)
+}
+

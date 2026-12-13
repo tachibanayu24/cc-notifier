@@ -11,8 +11,7 @@ export async function getAccessToken(env: { FCM_SERVICE_ACCOUNT_JSON: string }):
   if (cachedToken && cachedToken.expiresAt > now + 60_000) {
     return cachedToken.token
   }
-  // Single-flight: if multiple notifyXxx fan-outs hit a cold cache at once,
-  // funnel them through the same exchange instead of issuing N parallel JWTs.
+  // 複数の端末へ同時に送るとき、キャッシュが空でも、トークンの交換は 1 回にまとめる。
   if (inflightToken) return inflightToken
   inflightToken = exchangeToken(env).finally(() => { inflightToken = null })
   return inflightToken
@@ -98,10 +97,7 @@ export interface FcmMessage {
   data: Record<string, string>
 }
 
-/**
- * Thrown when FCM rejects a token as permanently invalid (UNREGISTERED /
- * INVALID_ARGUMENT). Callers should remove the token from their device list.
- */
+/** FCM が、トークンはもう使えないと答えたときに投げる。呼び出し側は、そのトークンを端末の一覧から消す。 */
 export class FcmInvalidTokenError extends Error {
   constructor(readonly token: string, readonly status: number, readonly detail: string) {
     super(`FCM token rejected (${status}): ${detail}`)
@@ -116,12 +112,11 @@ interface FcmErrorBody {
 }
 
 function isPermanentlyInvalidToken(status: number, errBody: string): boolean {
-  // 404: UNREGISTERED (token revoked or never existed).
+  // 404 は UNREGISTERED（トークンが取り消された、または存在しない）
   if (status === 404) return true
   if (status !== 400) return false
-  // 400 INVALID_ARGUMENT covers many things; only treat as invalid token when
-  // FCM tells us so via error.details[].errorCode === 'INVALID_ARGUMENT' or
-  // when the status is the FCM-specific 'INVALID_ARGUMENT' for tokens.
+  // 400 の INVALID_ARGUMENT は原因が広いので、error.details[].errorCode が
+  // トークンの問題だと示しているときだけ、使えないトークンとして扱う。
   try {
     const parsed = JSON.parse(errBody) as FcmErrorBody
     const status = parsed.error?.status
@@ -133,7 +128,7 @@ function isPermanentlyInvalidToken(status: number, errBody: string): boolean {
     }
     return false
   } catch (_) {
-    // Fallback to legacy text match if the body isn't JSON.
+    // 本文が JSON でなければ、文言で判断する
     return /INVALID_ARGUMENT|registration token/i.test(errBody)
   }
 }

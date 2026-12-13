@@ -155,3 +155,31 @@ class WidgetRowsTest {
         assertEquals(emptyList<WidgetRow>(), buildWidgetRows(SessionsResponse(now = 0, sessions = emptyList())))
     }
 }
+
+class StateSummaryTest {
+    private fun row(state: SessionState) =
+        WidgetRow(sessionId = "s", state = state, title = "t", name = null, machine = null, elapsed = "1m", url = null)
+
+    @Test
+    fun countsRowsPerState() {
+        val rows = listOf(row(SessionState.Working), row(SessionState.Idle), row(SessionState.Working), row(SessionState.Waiting))
+        assertEquals(StateSummary(working = 2, waiting = 1, idle = 1), summarize(rows))
+    }
+
+    @Test
+    fun emptyIsAllZero() {
+        assertEquals(StateSummary(0, 0, 0), summarize(emptyList()))
+    }
+
+    @Test
+    fun labelsAreShortAndFixedWidth() {
+        assertEquals(listOf("RUN ", "WAIT", "IDLE"), SessionState.entries.map { stateLabel(it) })
+    }
+
+    @Test
+    fun syncTimeIsHoursAndMinutes() {
+        assertEquals("09:05", formatClock(hour = 9, minute = 5))
+        assertEquals("--:--", formatSyncTime(0L))
+    }
+}
+

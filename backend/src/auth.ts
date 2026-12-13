@@ -1,8 +1,8 @@
 import type { Context, Next } from 'hono'
 
 async function timingSafeEqual(provided: string, expected: string): Promise<boolean> {
-  // Hash both sides to a fixed length, then compare byte-by-byte. Avoids
-  // length and prefix-time leaks from a naive string compare.
+  // 両方をハッシュにして同じ長さにそろえ、全バイトを比べる。
+  // 文字列をそのまま比べると、長さや一致した先頭の長さが応答時間に出てしまう。
   const enc = new TextEncoder()
   const [a, b] = await Promise.all([
     crypto.subtle.digest('SHA-256', enc.encode(provided)),

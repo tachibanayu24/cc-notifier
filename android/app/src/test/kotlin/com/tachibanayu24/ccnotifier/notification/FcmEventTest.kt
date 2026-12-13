@@ -53,7 +53,7 @@ class FcmEventTest {
 
     @Test
     fun unknownTypeIsIgnored() {
-        assertNull(FcmEvent.parse(mapOf("type" to "approval_request")))
+        assertNull(FcmEvent.parse(mapOf("type" to "unknown")))
         assertNull(FcmEvent.parse(emptyMap()))
     }
 
