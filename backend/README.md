@@ -1,6 +1,6 @@
 # backend
 
-Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、セッションの状態を持ち、FCM で Android へ送る。
+Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、セッションの状態を持ち、FCM で Android へ送る。5 分おきの Cron Trigger で、生存の知らせが途絶えたマシンを探す。
 
 ## API
 
@@ -14,6 +14,8 @@ Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、�
 | GET | `/v1/sessions` | ウィジェットがセッションの一覧を取る |
 | POST | `/v1/usage` | PC が、契約ごとの利用枠を送る |
 | GET | `/v1/usage` | ウィジェットが利用枠を取る |
+| POST | `/v1/heartbeat` | 見張るマシンが、生存を知らせる。`{machine}` |
+| DELETE | `/v1/heartbeat/<マシン名>` | マシンを見張りから外す |
 
 `POST /v1/events` の本文。
 
@@ -64,8 +66,16 @@ FCM で送るのは data メッセージだけ。
 
 | `type` | 中身 | 優先度 |
 |---|---|---|
-| `notify` | `kind`（`done`、`wait`）、`title`、`body`、`url`、`session_id` | high |
+| `notify` | `kind`、`title`、`body`、`url`、`session_id` | high |
 | `sync` | `session_id`、`state`（`working`、`waiting`、`idle`、`ended`） | normal |
+
+`notify` の `kind` は、対応が要るもの（`wait`）か、済んだもの（`done`）。`session_id` は通知をまとめる単位で、同じ値、同じ `kind` の通知は上書きされ、`done` が届くと同じ値の `wait` が消える。
+
+| 通知 | `kind` | `session_id` |
+|---|---|---|
+| `[WAIT]`、`[DONE]` | `wait`、`done` | セッションの ID |
+| `[DOWN]`、`[UP]` | `wait`、`done` | `machine:<マシン名>` |
+| `[90%]`、`[100%]` | `wait` | `usage:<契約>:<枠>` |
 
 ## 動かす
 
@@ -84,6 +94,6 @@ npm run deploy
 ## 確かめる
 
 ```sh
-npm test           # 判断の部分（src/events.ts、src/usage.ts）のテスト
+npm test           # 判断の部分（src/events.ts、src/usage.ts、src/heartbeat.ts）のテスト
 npm run typecheck
 ```

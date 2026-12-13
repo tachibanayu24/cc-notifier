@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseUsage } from '../src/usage.ts'
+import { parseUsage, usageAlerts } from '../src/usage.ts'
 
 const claude = {
   name: 'claude',
@@ -49,4 +49,43 @@ test('形の合わない入力は受け付けない', () => {
 test('同じ内容は、同じ文字列になる（変わったときだけ書くため）', () => {
   const again = { extras: claude.extras, windows: claude.windows, plan: claude.plan, name: claude.name, updatedAt: 123 }
   assert.equal(JSON.stringify(parseUsage({ accounts: [again] })), JSON.stringify(parseUsage({ accounts: [claude] })))
+})
+
+const HOUR = 3600_000
+const at = 1797140000000
+const one = (used: number, extra: Record<string, unknown> = {}) =>
+  parseUsage({ accounts: [{ name: 'claude', windows: [{ label: '5h', used, resets_at: at + 2 * HOUR, ...extra }] }] })!
+
+test('枠が残り少なくなったときと、使い切ったときに知らせる', () => {
+  assert.deepEqual(usageAlerts(one(85), one(91), at), [
+    { kind: 'wait', title: '[90%] claude 5h', body: '戻るまで 2 時間', url: '', session_id: 'usage:claude:5h' },
+  ])
+  assert.deepEqual(usageAlerts(one(95), one(100), at), [
+    { kind: 'wait', title: '[100%] claude 5h', body: '枠を使い切りました。戻るまで 2 時間', url: '', session_id: 'usage:claude:5h' },
+  ])
+})
+
+test('2 つの境を一度に越えたら、大きいほうだけを知らせる', () => {
+  assert.deepEqual(usageAlerts(one(80), one(104), at).map((n) => n.title), ['[100%] claude 5h'])
+})
+
+test('境を越えたあとは、同じ枠でもう知らせない', () => {
+  assert.deepEqual(usageAlerts(one(91), one(96), at), [])
+  assert.deepEqual(usageAlerts(one(100), one(120), at), [])
+})
+
+test('枠が戻ったあと、もう一度越えたら知らせる', () => {
+  assert.deepEqual(usageAlerts(one(100), one(3), at), [])
+  assert.equal(usageAlerts(one(3), one(90), at).length, 1)
+})
+
+test('前の数字が無い枠は、越えたところを見ていないので知らせない', () => {
+  assert.deepEqual(usageAlerts([], one(95), at), [])
+})
+
+test('対象のある枠は題に対象を出し、戻る時刻が無ければ本文から省く', () => {
+  const scoped = (used: number) => one(used, { scope: 'Fable', resets_at: null })
+  assert.deepEqual(usageAlerts(scoped(10), scoped(100), at), [
+    { kind: 'wait', title: '[100%] claude 5h Fable', body: '枠を使い切りました', url: '', session_id: 'usage:claude:5h:Fable' },
+  ])
 })
