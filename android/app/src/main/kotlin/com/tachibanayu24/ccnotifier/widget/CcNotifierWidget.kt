@@ -72,17 +72,17 @@ class CcNotifierWidget : GlanceAppWidget() {
 
 internal val STATE_JSON_KEY = stringPreferencesKey("widget_state_json")
 
-// 端末の画面のような見た目にする。色は固定（Glance からは Material のテーマを参照できない）
-private val Frame = Color(0xFF2A3140)
-private val Panel = Color(0xFF0A0C10)
-private val Rule = Color(0xFF1A1F29)
-private val WaitingTint = Color(0xFF2A2208)
-private val Orange = Color(0xFFD77757)
-private val Ink = Color(0xFFE6EDF3)
-private val Muted = Color(0xFF7D8590)
-private val WorkingColor = Color(0xFF3FB950)
-private val WaitingColor = Color(0xFFE3B341)
-private val IdleColor = Color(0xFF6E7681)
+// 端末の画面のような見た目にする。配色は Tokyo Night（Glance からは Material のテーマを参照できないので固定）
+private val Frame = Color(0xFF3B4261)
+private val Panel = Color(0xFF1A1B26)
+private val Rule = Color(0xFF292E42)
+private val WaitingTint = Color(0xFF2E2A2D)
+private val Orange = Color(0xFFFF9E64)
+private val Ink = Color(0xFFC0CAF5)
+private val Muted = Color(0xFF737AA2)
+private val WorkingColor = Color(0xFF9ECE6A)
+private val WaitingColor = Color(0xFFE0AF68)
+private val IdleColor = Color(0xFF565F89)
 
 private fun mono(color: Color, size: Int, bold: Boolean = false) = TextStyle(
     color = ColorProvider(color),
@@ -146,23 +146,29 @@ private fun Header(state: WidgetState) {
             colorFilter = ColorFilter.tint(ColorProvider(Orange)),
             modifier = GlanceModifier.size(18.dp),
         )
-        Spacer(GlanceModifier.width(10.dp))
+        Spacer(GlanceModifier.width(8.dp))
         Count(summary.waiting, "WAIT", WaitingColor)
         Count(summary.working, "RUN", WorkingColor)
         Count(summary.idle, "IDLE", IdleColor)
-        Spacer(GlanceModifier.defaultWeight())
-        Text(text = formatSyncTime(state.lastSyncMs), maxLines = 1, style = mono(Muted, 10))
+        Box(contentAlignment = Alignment.CenterEnd, modifier = GlanceModifier.defaultWeight()) {
+            Text(text = formatSyncTime(state.lastSyncMs), maxLines = 1, style = mono(Muted, 10))
+        }
     }
 }
 
-/** 件数が 0 の状態は、色を落として目立たせない */
+/**
+ * 件数が 0 の状態は出さない。幅の狭いウィジェットでも、時刻まで収まるようにする。
+ * Glance の入れ物は子を 10 個までしか持てないので、1 つの Row にまとめて見出しの子の数を抑える
+ */
 @Composable
 private fun Count(count: Int, label: String, color: Color) {
-    val shown = if (count > 0) color else Rule
-    Text(text = "$count", maxLines = 1, style = mono(if (count > 0) color else Muted, 12, bold = true))
-    Spacer(GlanceModifier.width(3.dp))
-    Text(text = label, maxLines = 1, style = mono(if (count > 0) Muted else shown, 9))
-    Spacer(GlanceModifier.width(10.dp))
+    if (count == 0) return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text = "$count", maxLines = 1, style = mono(color, 12, bold = true))
+        Spacer(GlanceModifier.width(3.dp))
+        Text(text = label, maxLines = 1, style = mono(Muted, 9))
+        Spacer(GlanceModifier.width(8.dp))
+    }
 }
 
 @Composable
