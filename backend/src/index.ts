@@ -4,7 +4,7 @@ import { notificationFor, orderSessions, parseEvent, stateAfter, type State } fr
 import { FcmInvalidTokenError, sendFcm, type FcmEnv, type FcmPriority } from './fcm'
 import { downNotification, overdue, parseHeartbeat, upNotification, type MachineRow } from './heartbeat'
 import type { Notification } from './notification'
-import { parseUsage, usageAlerts, type UsageAccount } from './usage'
+import { parseUsage, usageAlerts, type Alerted } from './usage'
 
 type Bindings = FcmEnv & { DB: D1Database; SHARED_SECRET: string }
 
@@ -160,23 +160,22 @@ app.post('/v1/usage', async (c) => {
   const accounts = parseUsage(await c.req.json().catch(() => null))
   if (!accounts) return c.json({ error: 'invalid usage' }, 400)
   const json = JSON.stringify(accounts)
-  // 数字が変わっていなければ書かない。5 分おきに届くので、D1 の書き込みを増やさないため
-  const current = await c.env.DB.prepare('SELECT accounts FROM usage WHERE id = 1').first<{ accounts: string }>()
-  const changed = current?.accounts !== json
-  let notified = 0
-  if (changed) {
-    const now = Date.now()
-    await c.env.DB.prepare(
-      `INSERT INTO usage (id, accounts, updated_at) VALUES (1, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET accounts = excluded.accounts, updated_at = excluded.updated_at`,
-    )
-      .bind(json, now)
-      .run()
-    const alerts = usageAlerts(current ? (JSON.parse(current.accounts) as UsageAccount[]) : [], accounts, now)
-    for (const alert of alerts) await notify(c.env, alert)
-    notified = alerts.length
-  }
-  return c.json({ ok: true, changed, notified })
+  // 内容が変わっていなければ書かない。D1 の書き込みを増やさないため
+  const current = await c.env.DB.prepare('SELECT accounts, alerted FROM usage WHERE id = 1').first<{
+    accounts: string
+    alerted: string
+  }>()
+  if (current?.accounts === json) return c.json({ ok: true, changed: false, notified: 0 })
+  const now = Date.now()
+  const { alerts, alerted } = usageAlerts(current ? (JSON.parse(current.alerted) as Alerted) : {}, accounts, now)
+  await c.env.DB.prepare(
+    `INSERT INTO usage (id, accounts, alerted, updated_at) VALUES (1, ?1, ?2, ?3)
+     ON CONFLICT(id) DO UPDATE SET accounts = excluded.accounts, alerted = excluded.alerted, updated_at = excluded.updated_at`,
+  )
+    .bind(json, JSON.stringify(alerted), now)
+    .run()
+  for (const alert of alerts) await notify(c.env, alert)
+  return c.json({ ok: true, changed: true, notified: alerts.length })
 })
 
 app.get('/v1/usage', async (c) => {
