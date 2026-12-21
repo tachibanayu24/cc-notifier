@@ -14,7 +14,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,13 +42,15 @@ import com.tachibanayu24.ccnotifier.ui.theme.Failure
 private const val MIN_SECRET_LENGTH = 16
 
 @Composable
-fun HomeScreen(
+fun SettingsScreen(
     config: Config?,
     registration: Registration,
     notificationsAllowed: Boolean,
     onSave: (url: String, secret: String) -> Unit,
     onRequestPermission: () -> Unit,
     onTestNotification: (NotifyKind) -> Unit,
+    /** 一覧へ戻る。未設定で戻る先が無いときは null */
+    onBack: (() -> Unit)?,
 ) {
     var url by rememberSaveable(config) { mutableStateOf(config?.backendUrl.orEmpty()) }
     var secret by rememberSaveable(config) { mutableStateOf(config?.sharedSecret.orEmpty()) }
@@ -65,17 +71,17 @@ fun HomeScreen(
             .fillMaxSize()
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            ClawdLogo(pixelSize = 7.dp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
+                }
+            }
+            Text(text = "設定", style = MaterialTheme.typography.headlineMedium)
         }
-        Text(
-            text = "cc-notifier",
-            style = MaterialTheme.typography.displayMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
 
         OutlinedTextField(
             value = url,
