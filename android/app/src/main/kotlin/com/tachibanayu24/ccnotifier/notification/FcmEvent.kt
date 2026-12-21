@@ -63,6 +63,24 @@ enum class NotifyKind(
     Help("help", 3, "help", "呼び出し", "LLM が本人を呼んでいる", urgent = true, vibration = listOf(0, 500, 200, 500, 200, 500)),
 }
 
+/** 束の見出しの通知に付ける tag。セッションの ID と重ならない値にする */
+const val SUMMARY_TAG = "summary"
+
+/** 種類ごとの束。端末は、同じアプリの通知を 1 つに束ねるので、種類ごとに自分で束を作って分ける */
+val NotifyKind.group: String get() = "kind:$wire"
+
+/** 束の見出しの識別子 */
+fun summaryKey(kind: NotifyKind): NotificationKey = NotificationKey(tag = SUMMARY_TAG, id = kind.notificationId)
+
+/**
+ * 中身が無くなった束の種類。見出しだけが残らないように消す。
+ * `active` は、いま出ている通知の（束、見出しかどうか）
+ */
+fun emptyGroups(active: List<Pair<String?, Boolean>>): List<NotifyKind> = NotifyKind.entries.filter { kind ->
+    val inGroup = active.filter { it.first == kind.group }
+    inGroup.isNotEmpty() && inGroup.all { it.second }
+}
+
 /** 通知の識別子。tag にセッション、id に種類を入れ、同じセッションの同じ種類を上書きする */
 data class NotificationKey(val tag: String, val id: Int)
 

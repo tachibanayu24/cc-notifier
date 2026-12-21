@@ -139,4 +139,22 @@ class FcmEventTest {
         val total = { k: NotifyKind -> k.vibration.sum() }
         assert(total(NotifyKind.Done) < total(NotifyKind.Wait) && total(NotifyKind.Wait) < total(NotifyKind.Help))
     }
+
+    @Test
+    fun eachKindHasItsOwnGroup() {
+        assertEquals(NotifyKind.entries.size, NotifyKind.entries.map { it.group }.toSet().size)
+        assertEquals(NotifyKind.entries.size, NotifyKind.entries.map { summaryKey(it) }.toSet().size)
+    }
+
+    @Test
+    fun groupWithOnlySummaryIsEmpty() {
+        val active = listOf(
+            NotifyKind.Wait.group to true,
+            NotifyKind.Done.group to true,
+            NotifyKind.Done.group to false,
+            null to false,
+        )
+        assertEquals(listOf(NotifyKind.Wait), emptyGroups(active))
+        assertEquals(emptyList<NotifyKind>(), emptyGroups(emptyList()))
+    }
 }
