@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { notificationFor, orderSessions, parseEvent, stateAfter, type HookEvent } from '../src/events.ts'
+import { helpNotification, notificationFor, orderSessions, parseEvent, parseHelp, stateAfter, type HelpRequest, type HookEvent } from '../src/events.ts'
 
 const base: HookEvent = {
   machine: 'MacBook',
@@ -45,7 +45,7 @@ test('長さの分からない手番の終わりは知らせる', () => {
 test('確認待ちは必ず知らせる', () => {
   const got = notificationFor({ ...base, event: 'wait', message: 'Claude needs your permission to use Bash', turn_seconds: 3 }, 1)
   assert.equal(got?.kind, 'wait')
-  assert.equal(got?.title, '[WAIT] Factory kitting')
+  assert.equal(got?.title, '✋ [WAIT] Factory kitting')
 })
 
 test('入力、再開、開始、終了は知らせない', () => {
@@ -102,4 +102,48 @@ test('省かれた項目は null にそろえる', () => {
     turn_seconds: null,
     alive: ['s'],
   })
+})
+
+const help: HelpRequest = {
+  machine: 'mini',
+  cwd: '/somewhere/factory',
+  workspace: 'Factory kitting',
+  session_id: 's1',
+  url: 'https://claude.ai/code/session_01X',
+  message: '本番の DB に書く許可が要ります',
+}
+
+test('本人を呼ぶ通知は、理由を本文にして、題で見分けられる', () => {
+  assert.deepEqual(helpNotification(help, 1), {
+    kind: 'help',
+    title: '🆘 [HELP] Factory kitting',
+    body: '本番の DB に書く許可が要ります',
+    url: 'https://claude.ai/code/session_01X',
+    session_id: 's1',
+  })
+})
+
+test('本人を呼ぶ通知は、マシンが 2 台以上あればマシン名を出す', () => {
+  assert.equal(helpNotification(help, 2).title, '🆘 [HELP] Factory kitting · mini')
+})
+
+test('セッションの外から呼んだときは、マシンと場所でまとめ、ディレクトリ名を題にする', () => {
+  const got = helpNotification({ ...help, session_id: null, workspace: null, url: null }, 1)
+  assert.equal(got.session_id, 'help:mini:/somewhere/factory')
+  assert.equal(got.title, '🆘 [HELP] factory')
+  assert.equal(got.url, '')
+})
+
+test('本人を呼ぶ通知の本文は、長ければ切る', () => {
+  assert.equal(helpNotification({ ...help, message: 'あ'.repeat(400) }, 1).body.length, 300)
+})
+
+test('呼ぶ内容は、マシン、場所、理由がそろっているものだけ受け取る', () => {
+  assert.deepEqual(parseHelp({ machine: 'mini', cwd: '/x', message: '理由' }), {
+    machine: 'mini', cwd: '/x', message: '理由', workspace: null, session_id: null, url: null,
+  })
+  assert.equal(parseHelp({ machine: 'mini', cwd: '/x' }), null)
+  assert.equal(parseHelp({ machine: 'mini', cwd: '/x', message: '  \n ' }), null)
+  assert.equal(parseHelp({ cwd: '/x', message: '理由' }), null)
+  assert.equal(parseHelp(null), null)
 })

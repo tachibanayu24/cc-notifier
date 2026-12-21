@@ -11,6 +11,7 @@ Cloudflare Workers（Hono）と D1。フックから出来事を受け取り、�
 | GET | `/health` | 生きているかの確認（認証なし） |
 | POST | `/v1/devices/register` | Android が FCM のトークンを登録する。`{device_id, fcm_token, name}` |
 | POST | `/v1/events` | フックが出来事を送る |
+| POST | `/v1/help` | LLM が本人を呼ぶ。`{machine, cwd, message}`、省けるものは `workspace`、`session_id`、`url` |
 | GET | `/v1/sessions` | ウィジェットがセッションの一覧を取る |
 | POST | `/v1/usage` | 利用枠を集めるマシンが、契約ごとの利用枠を送る |
 | GET | `/v1/usage` | ウィジェットと、ほかのマシンが利用枠を取る |
@@ -72,11 +73,12 @@ FCM で送るのは data メッセージだけ。
 | `notify` | `kind`、`title`、`body`、`url`、`session_id` | high |
 | `sync` | `session_id`、`state`（`working`、`waiting`、`idle`、`ended`） | normal |
 
-`notify` の `kind` は、対応が要るもの（`wait`）か、済んだもの（`done`）。`session_id` は通知をまとめる単位で、同じ値、同じ `kind` の通知は上書きされ、`done` が届くと同じ値の `wait` が消える。
+`notify` の `kind` は、済んだもの（`done`）、対応が要るもの（`wait`）、LLM が本人を呼んだもの（`help`）。端末は `kind` ごとに目立たせ方を変える。`session_id` は通知をまとめる単位で、同じ値、同じ `kind` の通知は上書きされ、`done` が届くと同じ値の `wait` が消える（`help` は消えない）。
 
 | 通知 | `kind` | `session_id` |
 |---|---|---|
-| `[WAIT]`、`[DONE]` | `wait`、`done` | セッションの ID |
+| `✋ [WAIT]`、`[DONE]` | `wait`、`done` | セッションの ID |
+| `🆘 [HELP]` | `help` | セッションの ID。セッションの外から呼んだときは `help:<マシン名>:<ディレクトリ>` |
 | `[DOWN]`、`[UP]` | `wait`、`done` | `machine:<マシン名>` |
 | `[90%]`、`[100%]` | `wait` | `usage:<契約>:<枠>` |
 

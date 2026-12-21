@@ -12,17 +12,18 @@ import com.tachibanayu24.ccnotifier.MainActivity
 import com.tachibanayu24.ccnotifier.R
 
 object Notifier {
-    const val CHANNEL_ID = "notify"
-
-    /** 音なし、短いバイブレーション 1 回。チャンネルの設定は作成後に変えられないので、変えるなら ID ごと変える */
-    fun createChannel(context: Context) {
-        val channel = NotificationChannel(CHANNEL_ID, "通知", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Claude Code の完了と待機"
-            setSound(null, null)
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 60)
+    /** 音なし、種類ごとのバイブレーション。すでにあるチャンネルは、名前と説明だけが更新される */
+    fun createChannels(context: Context) {
+        val channels = NotifyKind.entries.map { kind ->
+            val importance = if (kind.urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
+            NotificationChannel(kind.channelId, kind.channelName, importance).apply {
+                description = kind.channelDescription
+                setSound(null, null)
+                enableVibration(true)
+                vibrationPattern = kind.vibration.toLongArray()
+            }
         }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        context.getSystemService(NotificationManager::class.java).createNotificationChannels(channels)
     }
 
     fun apply(context: Context, actions: List<NotificationAction>) {
@@ -41,7 +42,7 @@ object Notifier {
         event: FcmEvent.Notify,
         key: NotificationKey,
     ) {
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, event.kind.channelId)
             .setSmallIcon(R.drawable.ic_clawd)
             .setContentTitle(event.title)
             .setContentText(event.body)

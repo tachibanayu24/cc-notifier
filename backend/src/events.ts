@@ -74,6 +74,21 @@ function cut(message: string | null): string {
   return flat.length > BODY_LIMIT ? flat.slice(0, BODY_LIMIT - 1) + '…' : flat
 }
 
+interface Place {
+  machine: string
+  cwd: string
+  workspace: string | null
+}
+
+/** 題に付ける目印。対応が要るものには絵文字を付けて、数の多い DONE の中で見分けられるようにする */
+const LABELS: Record<Notification['kind'], string> = { done: '[DONE]', wait: '✋ [WAIT]', help: '🆘 [HELP]' }
+
+function titleFor(kind: Notification['kind'], place: Place, machineCount: number): string {
+  const name = place.workspace ?? place.cwd.split('/').filter(Boolean).pop() ?? 'Claude Code'
+  const machine = machineCount > 1 ? ` · ${place.machine}` : ''
+  return `${LABELS[kind]} ${name}${machine}`
+}
+
 export function notificationFor(e: HookEvent, machineCount: number): Notification | null {
   let kind: Notification['kind']
   if (e.event === 'stop') {
@@ -84,15 +99,44 @@ export function notificationFor(e: HookEvent, machineCount: number): Notificatio
   } else {
     return null
   }
-  const label = kind === 'done' ? 'DONE' : 'WAIT'
-  const place = e.workspace ?? e.cwd.split('/').filter(Boolean).pop() ?? 'Claude Code'
-  const machine = machineCount > 1 ? ` · ${e.machine}` : ''
   return {
     kind,
-    title: `[${label}] ${place}${machine}`,
-    body: cut(e.message) || label,
+    title: titleFor(kind, e, machineCount),
+    body: cut(e.message) || (kind === 'done' ? 'DONE' : 'WAIT'),
     url: e.url ?? '',
     session_id: e.session_id,
+  }
+}
+
+/** LLM が、本人を呼ぶために自分から送るもの。セッションの状態は変えない */
+export interface HelpRequest {
+  machine: string
+  cwd: string
+  workspace: string | null
+  /** 呼んだセッションの ID。セッションの外から呼んだときは null */
+  session_id: string | null
+  url: string | null
+  /** 呼んだ理由 */
+  message: string
+}
+
+export function parseHelp(body: unknown): HelpRequest | null {
+  if (typeof body !== 'object' || body === null) return null
+  const b = body as Record<string, unknown>
+  const machine = text(b.machine)
+  const cwd = text(b.cwd)
+  const message = text(b.message)
+  if (!machine || !cwd || !message || cut(message) === '') return null
+  return { machine, cwd, message, workspace: text(b.workspace), session_id: text(b.session_id), url: text(b.url) }
+}
+
+export function helpNotification(h: HelpRequest, machineCount: number): Notification {
+  return {
+    kind: 'help',
+    title: titleFor('help', h, machineCount),
+    body: cut(h.message),
+    url: h.url ?? '',
+    session_id: h.session_id ?? `help:${h.machine}:${h.cwd}`,
   }
 }
 

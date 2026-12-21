@@ -6,6 +6,6 @@ import com.tachibanayu24.ccnotifier.notification.Notifier
 class CcNotifierApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        Notifier.createChannel(this)
+        Notifier.createChannels(this)
     }
 }

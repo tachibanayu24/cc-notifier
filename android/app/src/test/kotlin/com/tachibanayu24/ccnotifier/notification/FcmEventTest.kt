@@ -104,4 +104,39 @@ class FcmEventTest {
     fun syncWhileWaitingKeepsWait() {
         assertEquals(emptyList<NotificationAction>(), planNotifications(FcmEvent.Sync("s1", "waiting")))
     }
+
+    @Test
+    fun helpOnlyShows() {
+        val help = FcmEvent.Notify(NotifyKind.Help, "t", "b", null, "s1")
+        assertEquals(
+            listOf(NotificationAction.Show(help, notificationKey("s1", NotifyKind.Help))),
+            planNotifications(help),
+        )
+    }
+
+    @Test
+    fun parsesHelp() {
+        val event = FcmEvent.parse(mapOf("type" to "notify", "kind" to "help", "title" to "t", "body" to "b", "session_id" to "s1"))
+        assertEquals(NotifyKind.Help, (event as FcmEvent.Notify).kind)
+    }
+
+    @Test
+    fun doneAndSyncKeepHelp() {
+        val help = notificationKey("s1", NotifyKind.Help)
+        val actions = planNotifications(FcmEvent.Notify(NotifyKind.Done, "t", "b", null, "s1")) +
+            planNotifications(FcmEvent.Sync("s1", "idle"))
+        assertEquals(emptyList<NotificationAction>(), actions.filter { it is NotificationAction.Cancel && it.key == help })
+    }
+
+    @Test
+    fun eachKindHasItsOwnChannelAndVibration() {
+        val kinds = NotifyKind.entries
+        assertEquals(kinds.size, kinds.map { it.channelId }.toSet().size)
+        assertEquals(kinds.size, kinds.map { it.vibration }.toSet().size)
+        // 完了は、これまでのチャンネルのまま。本人が端末で変えた設定を引き継ぐ
+        assertEquals("notify", NotifyKind.Done.channelId)
+        // 目立たせるものほど、長く震える
+        val total = { k: NotifyKind -> k.vibration.sum() }
+        assert(total(NotifyKind.Done) < total(NotifyKind.Wait) && total(NotifyKind.Wait) < total(NotifyKind.Help))
+    }
 }

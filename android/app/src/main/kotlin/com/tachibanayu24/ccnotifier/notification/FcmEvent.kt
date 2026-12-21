@@ -38,9 +38,29 @@ sealed interface FcmEvent {
     }
 }
 
-enum class NotifyKind(val wire: String, val notificationId: Int) {
-    Done("done", 1),
-    Wait("wait", 2),
+/**
+ * 通知の種類。種類ごとに通知チャンネルを分け、目立たせ方（重要度、バイブレーション）を変える。
+ * チャンネルの設定は作成後にアプリから変えられないので、変えるなら `channelId` ごと変える
+ */
+enum class NotifyKind(
+    val wire: String,
+    val notificationId: Int,
+    val channelId: String,
+    val channelName: String,
+    val channelDescription: String,
+    /** 画面の上に出して知らせるか */
+    val urgent: Boolean,
+    /** 待ち、振動、待ち、振動…のミリ秒 */
+    val vibration: List<Long>,
+) {
+    /** 済んだもの。数が多いので、短い 1 回だけ */
+    Done("done", 1, "notify", "完了", "手番の終わり、マシンの復帰", urgent = false, vibration = listOf(0, 60)),
+
+    /** 対応が要るもの。2 回 */
+    Wait("wait", 2, "wait", "確認待ち", "許可や質問で止まっている、マシンが止まった、利用枠が残り少ない", urgent = true, vibration = listOf(0, 180, 120, 180)),
+
+    /** LLM が本人を呼んだもの。長く 3 回 */
+    Help("help", 3, "help", "呼び出し", "LLM が本人を呼んでいる", urgent = true, vibration = listOf(0, 500, 200, 500, 200, 500)),
 }
 
 /** 通知の識別子。tag にセッション、id に種類を入れ、同じセッションの同じ種類を上書きする */
@@ -57,7 +77,7 @@ sealed interface NotificationAction {
 /** 受け取ったイベントに対して、通知をどう出し消しするかを決める */
 fun planNotifications(event: FcmEvent): List<NotificationAction> = when (event) {
     is FcmEvent.Notify -> buildList {
-        // 完了したら、同じセッションの待機は用済み
+        // 完了したら、同じセッションの待機は用済み。呼び出しは、本人が見るまで残す
         if (event.kind == NotifyKind.Done) add(NotificationAction.Cancel(notificationKey(event.sessionId, NotifyKind.Wait)))
         add(NotificationAction.Show(event, notificationKey(event.sessionId, event.kind)))
     }
