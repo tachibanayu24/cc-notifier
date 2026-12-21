@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
+import com.tachibanayu24.ccnotifier.notification.Notifier
 import com.tachibanayu24.ccnotifier.ui.DashboardScreen
 import com.tachibanayu24.ccnotifier.ui.SettingsScreen
 import com.tachibanayu24.ccnotifier.ui.MainViewModel
@@ -86,6 +87,8 @@ class MainActivity : ComponentActivity() {
         // 端末の設定から許可を変えて戻ってきた場合に追従する
         notificationsAllowed.value = hasNotificationPermission()
         vm.startPolling()
+        // 中身をタップして開いたあとに、束の見出しだけが残っていたら消す
+        Notifier.apply(this, emptyList())
     }
 
     override fun onPause() {
