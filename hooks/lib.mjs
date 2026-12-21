@@ -202,18 +202,34 @@ export function loadConfig(path) {
   return config
 }
 
+const machineName = (config) => config.CC_NOTIFIER_MACHINE || hostname().split('.')[0]
+
+/** 通知をタップしたときに開く URL。Remote Control につながっていなければ null。 */
+const sessionUrl = (env) => (env.CLAUDE_CODE_BRIDGE_SESSION_ID ? `https://claude.ai/code/${env.CLAUDE_CODE_BRIDGE_SESSION_ID}` : null)
+
+/** 本人を呼ぶときにバックエンドへ送る内容。 */
+export function buildHelp(message, { env, config, cwd, workspace }) {
+  return {
+    machine: machineName(config),
+    cwd,
+    workspace,
+    session_id: env.CLAUDE_CODE_SESSION_ID || null,
+    url: sessionUrl(env),
+    message,
+  }
+}
+
 /** バックエンドへ送る内容。 */
 export function buildEvent(event, input, { env, config, now, session, workspace, alive }) {
-  const bridge = env.CLAUDE_CODE_BRIDGE_SESSION_ID
   const started = event === 'stop' ? turnStartedAt(input.transcript_path) : null
   return {
-    machine: config.CC_NOTIFIER_MACHINE || hostname().split('.')[0],
+    machine: machineName(config),
     session_id: input.session_id,
     event,
     cwd: input.cwd || env.PWD || '/',
     workspace,
     name: session?.name || null,
-    url: bridge ? `https://claude.ai/code/${bridge}` : null,
+    url: sessionUrl(env),
     message: (event === 'stop' ? input.last_assistant_message : input.message) || null,
     turn_seconds: started === null ? null : Math.max(0, Math.round((now - started) / 1000)),
     alive,

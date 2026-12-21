@@ -1,6 +1,9 @@
 # hooks
 
-Claude Code のフックから呼ぶスクリプト。セッションに起きたことを、バックエンドの `POST /v1/events` へ送る。Node.js だけで動き、依存は無い。
+Claude Code から使うスクリプトが 2 つある。Node.js だけで動き、依存は無い。
+
+- `cc-notifier-hook.mjs`: フックから呼ぶ。セッションに起きたことを、バックエンドの `POST /v1/events` へ送る
+- `cc-notify.mjs`: LLM が本人を呼ぶときに自分で実行する。`POST /v1/help` へ送る
 
 ## 入れ方
 
@@ -28,6 +31,12 @@ Claude Code のフックから呼ぶスクリプト。セッションに起き�
     }
     ```
 
+3. 本人を呼ぶコマンドを、`PATH` の通った場所にリンクする
+
+    ```sh
+    ln -s ~/path/to/cc-notifier/hooks/cc-notify.mjs ~/.local/bin/cc-notify
+    ```
+
 設定のファイルが無いマシンでは、何も送らない。フックは、何が起きても終了コード 0 で終わり、何も出力しない。
 
 ## 動き
@@ -36,6 +45,16 @@ Claude Code のフックから呼ぶスクリプト。セッションに起き�
 - PostToolUse はツールの実行のたびに呼ばれる。確認待ちの目印（`~/.cache/cc-notifier/waiting/<セッション ID>`）が無ければ、何も読まずに終わる
 - セッションの名前は `~/.claude/sessions/*.json` から、ワークスペースの名前は `cmux workspace list --json` から取る
 - 通知をタップしたときに開く URL は、環境変数 `CLAUDE_CODE_BRIDGE_SESSION_ID`（Remote Control につながっているときだけ入る）から作る
+
+## 本人を呼ぶ
+
+```sh
+cc-notify help "本番の DB に書く許可が要ります"
+```
+
+- マシン名、いまのディレクトリ、cmux のワークスペースの名前、セッションの ID（`CLAUDE_CODE_SESSION_ID`）、開く URL を付けて送る
+- 送れたら「本人に通知しました（1 台）」と出す。送れなかったら、理由を標準エラーに出して終了コード 1 で終わる（フックと違い、届かなかったことを呼んだ側が知る必要がある）
+- 人が向き合っていないセッション（`claude -p`）からも送れる
 
 ## 確かめる
 

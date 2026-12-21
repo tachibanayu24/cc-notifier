@@ -1,7 +1,10 @@
 /** 端末に出す通知。FCM の data メッセージ（`type: notify`）の中身になる */
 export interface Notification {
-  /** `wait` は対応が要るもの、`done` は済んだもの。端末は、`done` が届くと同じまとまりの `wait` を消す */
-  kind: 'done' | 'wait'
+  /**
+   * `done` は済んだもの、`wait` は対応が要るもの、`help` は LLM が本人を呼んだもの。
+   * 端末は種類ごとに目立たせ方を変え、`done` が届くと同じまとまりの `wait` を消す（`help` は消さない）
+   */
+  kind: 'done' | 'wait' | 'help'
   title: string
   body: string
   /** タップで開く URL。空ならアプリを開く */

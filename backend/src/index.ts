@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { bearerAuth } from './auth'
-import { notificationFor, orderSessions, parseEvent, stateAfter, type State } from './events'
+import { helpNotification, notificationFor, orderSessions, parseEvent, parseHelp, stateAfter, type State } from './events'
 import { FcmInvalidTokenError, sendFcm, type FcmEnv, type FcmPriority } from './fcm'
 import { downNotification, overdue, parseHeartbeat, upNotification, type MachineRow } from './heartbeat'
 import type { Notification } from './notification'
@@ -141,6 +141,19 @@ app.post('/v1/events', async (c) => {
     pushed = await push(c.env, { type: 'sync', session_id: event.session_id, state: state ?? 'ended' }, 'normal')
   }
   return c.json({ ok: true, state, notified: notification !== null, pushed })
+})
+
+app.post('/v1/help', async (c) => {
+  const help = parseHelp(await c.req.json().catch(() => null))
+  if (!help) return c.json({ error: 'machine, cwd and message required' }, 400)
+  // セッションを持たないマシン（無人のジョブ）から呼ばれても、どのマシンかが題で分かるように数える
+  const machines = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM (SELECT machine FROM sessions UNION SELECT ?)',
+  )
+    .bind(help.machine)
+    .first<{ n: number }>()
+  const pushed = await notify(c.env, helpNotification(help, machines?.n ?? 1))
+  return c.json({ ok: true, pushed })
 })
 
 app.get('/v1/sessions', async (c) => {

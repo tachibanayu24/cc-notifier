@@ -65,10 +65,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (result.isSuccess) WidgetSyncWorker.enqueueOnce(app)
     }
 
-    fun showTestNotification() {
+    fun showTestNotification(kind: NotifyKind) {
         val event = FcmEvent.Notify(
-            kind = NotifyKind.Done,
-            title = "テスト通知",
+            kind = kind,
+            title = "テスト通知（${kind.channelName}）",
             body = "cc-notifier の通知です",
             url = null,
             sessionId = "test",

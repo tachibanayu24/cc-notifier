@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.tachibanayu24.ccnotifier.data.Config
+import com.tachibanayu24.ccnotifier.notification.NotifyKind
 import com.tachibanayu24.ccnotifier.ui.theme.Success
 import com.tachibanayu24.ccnotifier.ui.theme.Failure
 
@@ -43,7 +44,7 @@ fun HomeScreen(
     notificationsAllowed: Boolean,
     onSave: (url: String, secret: String) -> Unit,
     onRequestPermission: () -> Unit,
-    onTestNotification: () -> Unit,
+    onTestNotification: (NotifyKind) -> Unit,
 ) {
     var url by rememberSaveable(config) { mutableStateOf(config?.backendUrl.orEmpty()) }
     var secret by rememberSaveable(config) { mutableStateOf(config?.sharedSecret.orEmpty()) }
@@ -110,12 +111,17 @@ fun HomeScreen(
             }
         }
 
-        OutlinedButton(
-            onClick = onTestNotification,
-            enabled = notificationsAllowed,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("テスト通知")
+        Text("テスト通知", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            for (kind in NotifyKind.entries) {
+                OutlinedButton(
+                    onClick = { onTestNotification(kind) },
+                    enabled = notificationsAllowed,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(kind.channelName, maxLines = 1)
+                }
+            }
         }
     }
 }

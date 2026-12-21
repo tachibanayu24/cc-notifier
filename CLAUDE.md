@@ -1,6 +1,6 @@
 # cc-notifier
 
-Claude Code のセッションの終わりと確認待ちを Android へ通知し、ウィジェットにセッションの状態を出す。全体は [README.md](README.md) を読む。
+Claude Code のセッションの終わり、確認待ち、LLM からの呼び出しを Android へ通知し、ウィジェットにセッションの状態を出す。全体は [README.md](README.md) を読む。
 
 ## 決まりごと
 
