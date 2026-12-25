@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { aliveSessionIds, buildEvent, eventFor, findSession, loadConfig, turnStartedAt, waitingTool, workspaceTitle } from '../lib.mjs'
+import {
+  aliveSessionIds, buildEvent, eventFor, findSession, loadConfig, sessionUrl, turnSeconds, turnStartedAt, waitingTool, workspaceTitle,
+} from '../lib.mjs'
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'cc-notifier-hook.mjs')
 const NOW = 1_800_000_000_000
@@ -153,10 +155,12 @@ test('手番の終わりには、かかった秒数、最後の発言、開く�
   const input = {
     session_id: 's1', cwd: '/x/factory', transcript_path: transcript(prompt(600)), last_assistant_message: '終わりました',
   }
+  const env = { CLAUDE_CODE_BRIDGE_SESSION_ID: 'session_01X' }
   const got = buildEvent('stop', input, {
-    env: { CLAUDE_CODE_BRIDGE_SESSION_ID: 'session_01X' },
+    env,
     config: { CC_NOTIFIER_MACHINE: 'MacBook' },
-    now: NOW,
+    seconds: turnSeconds(input, NOW),
+    url: sessionUrl(env),
     session: { name: '通知の実装' },
     workspace: 'Factory kitting',
     alive: ['s1'],
@@ -168,8 +172,9 @@ test('手番の終わりには、かかった秒数、最後の発言、開く�
 })
 
 test('Remote Control につながっていなければ、開く先を付けない', () => {
-  const got = buildEvent('wait', { session_id: 's1', cwd: '/x', message: '許可が要ります' }, {
-    env: {}, config: { CC_NOTIFIER_MACHINE: 'm' }, now: NOW, session: null, workspace: null, alive: [],
+  const got = buildEvent('wait', { session_id: 's1', cwd: '/x' }, {
+    env: {}, config: { CC_NOTIFIER_MACHINE: 'm' }, session: null, workspace: null, alive: [],
+    message: '許可が要ります', seconds: null, url: sessionUrl({}),
   })
   assert.equal(got.url, null)
   assert.equal(got.name, null)

@@ -54,23 +54,28 @@ function isPrompt(entry) {
   return Array.isArray(content) && !content.some((block) => block?.type === 'tool_result')
 }
 
-/** 本人が最後に入力した時刻（ミリ秒）。読めなければ null。 */
-export function turnStartedAt(transcriptPath) {
-  let text
+/** 会話記録の末尾。読めなければ null。 */
+export function readTail(path) {
   try {
-    const fd = openSync(transcriptPath, 'r')
+    const fd = openSync(path, 'r')
     try {
       const size = fstatSync(fd).size
       const length = Math.min(size, TAIL_BYTES)
       const buffer = Buffer.alloc(length)
       readSync(fd, buffer, 0, length, size - length)
-      text = buffer.toString('utf8')
+      return buffer.toString('utf8')
     } finally {
       closeSync(fd)
     }
   } catch {
     return null
   }
+}
+
+/** 本人が最後に入力した時刻（ミリ秒）。読めなければ null。 */
+export function turnStartedAt(transcriptPath) {
+  const text = readTail(transcriptPath)
+  if (text === null) return null
   const lines = text.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
     let entry
@@ -205,7 +210,7 @@ export function loadConfig(path) {
 const machineName = (config) => config.CC_NOTIFIER_MACHINE || hostname().split('.')[0]
 
 /** 通知をタップしたときに開く URL。Remote Control につながっていなければ null。 */
-const sessionUrl = (env) => (env.CLAUDE_CODE_BRIDGE_SESSION_ID ? `https://claude.ai/code/${env.CLAUDE_CODE_BRIDGE_SESSION_ID}` : null)
+export const sessionUrl = (env) => (env.CLAUDE_CODE_BRIDGE_SESSION_ID ? `https://claude.ai/code/${env.CLAUDE_CODE_BRIDGE_SESSION_ID}` : null)
 
 /** 本人を呼ぶときにバックエンドへ送る内容。 */
 export function buildHelp(message, { env, config, cwd, workspace }) {
@@ -213,15 +218,20 @@ export function buildHelp(message, { env, config, cwd, workspace }) {
     machine: machineName(config),
     cwd,
     workspace,
-    session_id: env.CLAUDE_CODE_SESSION_ID || null,
+    session_id: env.CLAUDE_CODE_SESSION_ID || env.CODEX_SESSION_ID || null,
     url: sessionUrl(env),
     message,
   }
 }
 
-/** バックエンドへ送る内容。 */
-export function buildEvent(event, input, { env, config, now, session, workspace, alive }) {
-  const started = event === 'stop' ? turnStartedAt(input.transcript_path) : null
+/** 手番にかかった秒数。分からなければ null。 */
+export function turnSeconds(input, now) {
+  const started = turnStartedAt(input.transcript_path)
+  return started === null ? null : Math.max(0, Math.round((now - started) / 1000))
+}
+
+/** バックエンドへ送る内容。`seconds` は手番にかかった秒数で、手番の終わりにだけ使う。 */
+export function buildEvent(event, input, { env, config, session, workspace, alive, message, seconds, url }) {
   return {
     machine: machineName(config),
     session_id: input.session_id,
@@ -229,9 +239,9 @@ export function buildEvent(event, input, { env, config, now, session, workspace,
     cwd: input.cwd || env.PWD || '/',
     workspace,
     name: session?.name || null,
-    url: sessionUrl(env),
-    message: (event === 'stop' ? input.last_assistant_message : input.message) || null,
-    turn_seconds: started === null ? null : Math.max(0, Math.round((now - started) / 1000)),
+    url,
+    message: (event === 'stop' ? input.last_assistant_message : message) || null,
+    turn_seconds: event === 'stop' ? seconds : null,
     alive,
   }
 }
