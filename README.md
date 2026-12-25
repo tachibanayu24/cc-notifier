@@ -1,15 +1,15 @@
 # cc-notifier
 
-Claude Code のセッションが終わったとき、許可や質問で止まったとき、LLM が本人を呼んだときに、Android へ通知する。通知をタップすると、Claude アプリでそのセッションが開く。アプリの画面とホーム画面のウィジェットには、動いているセッションの状態と、契約ごとの利用枠を出す。常時動かすマシンが止まったときと、利用枠が残り少なくなったときにも通知する。
+Claude Code と Codex のセッションが終わったとき、許可や質問で止まったとき、LLM が本人を呼んだときに、Android へ通知する。Claude Code の通知をタップすると、Claude アプリでそのセッションが開く。アプリの画面とホーム画面のウィジェットには、動いているセッションの状態と、契約ごとの利用枠を出す。常時動かすマシンが止まったときと、利用枠が残り少なくなったときにも通知する。
 
-操作（承認、入力、セッションの終了）はしない。それは Claude Code の Remote Control に任せる。
+操作（承認、入力、セッションの終了）はしない。それは本体のリモート操作の機能に任せる。
 
 ## 構成
 
 ```mermaid
 flowchart LR
   subgraph PC["PC"]
-    CC["Claude Code"] -. "フック" .-> HK["hooks/cc-notifier-hook.mjs"]
+    CC["Claude Code、Codex"] -. "フック" .-> HK["hooks/cc-notifier-hook.mjs"]
   end
   subgraph CF["Cloudflare Workers"]
     API["backend（Hono）"] <--> D1[("D1<br/>devices / sessions / usage / heartbeats")]
@@ -26,7 +26,7 @@ flowchart LR
 
 | ディレクトリ | 中身 |
 |---|---|
-| `hooks/` | Claude Code のフックから呼ぶスクリプト（セッションに起きたことをバックエンドへ送る）と、LLM が本人を呼ぶコマンド |
+| `hooks/` | Claude Code と Codex のフックから呼ぶスクリプト（セッションに起きたことをバックエンドへ送る）と、LLM が本人を呼ぶコマンド |
 | `backend/` | Cloudflare Workers。セッションの状態を D1 に持ち、FCM で端末へ送る |
 | `android/` | 通知を出し、ウィジェットを描くアプリ |
 
@@ -34,21 +34,21 @@ flowchart LR
 
 フックは、セッションに起きたことを 6 種類の出来事にして送る。
 
-| 出来事 | Claude Code のフック | セッションの状態 | 通知 |
-|---|---|---|---|
-| `start` | SessionStart（圧縮のあとの再開を除く） | 待機 | なし |
-| `prompt` | UserPromptSubmit | 実行中 | なし |
-| `wait` | Notification（`permission_prompt`、`elicitation_dialog`） | 確認待ち | `✋ [WAIT] ワークスペース名` |
-| `resume` | PostToolUse（確認待ちのあとの 1 回だけ） | 実行中 | なし |
-| `stop` | Stop | 待機 | `[DONE] ワークスペース名`（本人の最後の入力から 60 秒以上かかった手番だけ） |
-| `end` | SessionEnd | 行を消す | なし |
+| 出来事 | Claude Code のフック | Codex のフック | セッションの状態 | 通知 |
+|---|---|---|---|---|
+| `start` | SessionStart（圧縮のあとの再開を除く） | 同じ | 待機 | なし |
+| `prompt` | UserPromptSubmit | 同じ | 実行中 | なし |
+| `wait` | Notification（`permission_prompt`、`elicitation_dialog`） | PermissionRequest | 確認待ち | `✋ [WAIT] ワークスペース名` |
+| `resume` | PostToolUse（確認待ちのあとの 1 回だけ） | 同じ | 実行中 | なし |
+| `stop` | Stop | Stop、Interrupt（本人が止めた。通知しない） | 待機 | `[DONE] ワークスペース名`（本人の最後の入力から 60 秒以上かかった手番だけ） |
+| `end` | SessionEnd | 同じ | 行を消す | なし |
 
-- 通知の本文は、最後の発言（確認待ちでは Claude Code の通知文）の先頭 300 文字
+- 通知の本文は、最後の発言（確認待ちでは、Claude Code の通知文か、Codex が許可を求めている理由）の先頭 300 文字
 - ワークスペース名は cmux のワークスペースの題。cmux の外ではディレクトリ名
 - 通知を出さない出来事でも、状態が変わったら、ウィジェットを更新させるための data メッセージを送る
 - マシンが 2 台以上あるときだけ、通知の題とウィジェットにマシン名を出す
 - 終了の出来事を送れずに落ちたセッションは、同じマシンの次の出来事に付いてくる「生きているセッションの一覧」で消える
-- `claude -p` のような、人が向き合っていないセッションは送らない
+- `claude -p` や `codex exec` のような、人が向き合っていないセッションは送らない
 
 ## 目立たせ方
 
