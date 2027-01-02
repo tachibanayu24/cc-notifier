@@ -37,8 +37,8 @@ const cache = join(home, '.cache/agent-notifier')
 const STOPPED = ['stop', 'fail', 'end']
 /** 再確認のプロセスが手番の交代を調べる間隔の上限（ミリ秒） */
 const POLL_MS = 30_000
-/** 書きかけの生存一覧を読み直すまでの間隔（ミリ秒） */
-const LIVE_RETRY_MS = [1000, 2000, 4000]
+/** 書きかけの記録や生存一覧を読み直すまでの間隔（ミリ秒） */
+const READ_RETRY_MS = [1000, 2000, 4000]
 
 async function readStdin() {
   const chunks = []
@@ -132,10 +132,16 @@ async function recheck(agent, { input, at, tracked }) {
     const last = lastTurn(turns)
     return last.event === 'background' && last.at === at
   }
-  let retries = 0
+  let activityRetries = 0
+  let liveRetries = 0
   while (current()) {
     const checked = agent.normalize(input, Date.now())
-    if (checked.checkAt == null) return
+    if (checked.checkAt == null) {
+      if (!checked.retryActivity || activityRetries >= READ_RETRY_MS.length) return
+      await sleep(READ_RETRY_MS[activityRetries++])
+      continue
+    }
+    activityRetries = 0
     if (!checked.stalled) {
       // 記録の読み直しは期限だけでよい。手番が変わったら早めに終了する
       while (Date.now() < checked.checkAt && current()) await sleep(Math.min(POLL_MS, checked.checkAt - Date.now()))
@@ -163,8 +169,8 @@ async function recheck(agent, { input, at, tracked }) {
     // 一覧が元から無いマシンを除き、本体が生きていると分かるまで stop を送らない
     tracked ||= agent.hasSessionList(where)
     if (!ids && tracked) {
-      if (retries >= LIVE_RETRY_MS.length) return
-      await sleep(LIVE_RETRY_MS[retries++])
+      if (liveRetries >= READ_RETRY_MS.length) return
+      await sleep(READ_RETRY_MS[liveRetries++])
       continue
     }
     if (ids && !ids.includes(input.session_id)) return

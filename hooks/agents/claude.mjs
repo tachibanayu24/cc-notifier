@@ -119,13 +119,15 @@ export function answeredBy(waiting, input) {
 }
 
 /**
- * 本体の手番が始まっても続く確認待ちか。サブエージェントの待ちは、本体の手番と関係なく続く。
+ * 本体の手番が変わっても続く確認待ちか。サブエージェントの待ちは、本体の手番と関係なく続く。
  * バックグラウンドの作業の完了を受けて始まった手番（UserPromptSubmit が届く）では、本体は待っていなかったので、
  * 誰の待ちか分からないものも続いている。
- * サブエージェントの記録が古くても、待ちがある間は eventFor が手番の終わりを送らない
+ * 記録の更新停止で待機に戻すときも、後から届く許可通知を要求元と照合できるようにする
  */
-export const outlives = (w, input) =>
-  input.hook_event_name === 'UserPromptSubmit' && (w.actor === null ? /^\s*<task-notification>/.test(input.prompt ?? '') : w.actor !== '')
+export function outlives(w, input) {
+  if (input.hook_event_name === 'Stop' && input.stalled) return w.quiet && Boolean(w.actor)
+  return input.hook_event_name === 'UserPromptSubmit' && (w.actor === null ? /^\s*<task-notification>/.test(input.prompt ?? '') : w.actor !== '')
+}
 
 /**
  * 完了すると、本人の入力が無くても本体の手番が再開される、バックグラウンドの作業の種類（Stop の入力の `background_tasks` の `type`）。
@@ -146,17 +148,17 @@ function unfinished(meta) {
   return ['agentType', 'description', 'model'].every((key) => meta[key] == null || typeof meta[key] === 'string')
 }
 
-/** 状況ボードと同じく、未完了の記録のうち最後に更新されたものを見る。時刻が分からないときは null */
+/** 未完了の記録の最新の更新時刻を調べる。再確認のため、全件の完了と読み取り失敗を区別する */
 function lastActivity(path) {
-  if (typeof path !== 'string' || !path.endsWith('.jsonl')) return null
+  const result = { latest: null, unreadable: false }
+  if (typeof path !== 'string' || !path.endsWith('.jsonl')) return result
   const dir = join(path.slice(0, -'.jsonl'.length), 'subagents')
   let names
   try {
     names = readdirSync(dir)
   } catch {
-    return null
+    return { latest: null, unreadable: true }
   }
-  let latest = null
   for (const name of names) {
     if (!name.endsWith('.meta.json')) continue
     try {
@@ -164,20 +166,21 @@ function lastActivity(path) {
       if (!unfinished(JSON.parse(readFileSync(file, 'utf8')))) continue
       const log = file.slice(0, -'.meta.json'.length) + '.jsonl'
       const { mtimeMs } = statSync(existsSync(log) ? log : file)
-      if (latest === null || mtimeMs > latest) latest = mtimeMs
+      if (result.latest === null || mtimeMs > result.latest) result.latest = mtimeMs
     } catch {
       // 書きかけの記録があってもほかの記録を調べる
+      result.unreadable = true
     }
   }
-  return latest
+  return result
 }
 
 /** ちょうど15分ならまだ実行中。最初に15分を超えるミリ秒で再判定する */
 function normalize(input, now = Date.now()) {
   if (input?.hook_event_name !== 'Stop' || actorOf(input) || !awaitsBackground(input)) return input
-  const latest = lastActivity(input.transcript_path)
+  const { latest, unreadable } = lastActivity(input.transcript_path)
   const checkAt = latest === null ? null : Math.floor(latest + SUBAGENT_STALE_MS) + 1
-  return { ...input, checkAt, stalled: checkAt !== null && now >= checkAt }
+  return { ...input, checkAt, retryActivity: latest === null && unreadable, stalled: checkAt !== null && now >= checkAt }
 }
 
 /** フックの入力が表す出来事の名前。送らないものは null。`waiting` は lib.mjs の commonEventFor と同じ。 */

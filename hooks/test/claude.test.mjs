@@ -421,6 +421,20 @@ test('サブエージェントの記録が古ければ本体の Stop で完了�
   assert.deepEqual(received.map(({ body }) => [body.event, body.turn_seconds]), [['stop', 0]])
 })
 
+test('許可通知の前に記録の更新停止で待機に戻っても、別のサブエージェントの回答では確認待ちを解除しない', async (t) => {
+  const { run, events, marks } = await hooked(t)
+  const transcript_path = transcript()
+  subagentRecord(transcript_path, 'sub1', Date.now() - 901_000)
+  await run(request('touch a', 'sub1'))
+  age(tmp, 6000)
+  await run({ session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] })
+  await run(notice(), batch('sub2'))
+  assert.deepEqual(events(), ['stop', 'wait'])
+  assert.equal(marks()[0].actor, 'sub1')
+  await run(batch('sub1'))
+  assert.deepEqual(events(), ['stop', 'wait', 'resume'])
+})
+
 test('本体の Stop のあとも記録の更新で期限を延ばし、次のフックが無くても15分を超えたら待機に戻す', async (t) => {
   const { server, received, port } = await receiver()
   t.after(() => server.close())
@@ -521,6 +535,24 @@ for (const [missingDir, alive] of [[false, false], [false, true], [true, true]])
     assert.deepEqual(received.map(({ body }) => [body.event, body.alive.claude]), alive ? [['stop', ['s1']]] : [])
   })
 }
+
+test('再確認の期限に唯一の未完了の記録が書きかけでも、読み直して次のフックなしで待機に戻す', async (t) => {
+  const { server, received, port } = await receiver()
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${port}`)
+  const transcript_path = transcript()
+  subagentRecord(transcript_path, 't1', Date.now() - 899_000)
+  const stop = { session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }
+  assert.deepEqual(await runHook(stop, tmp), { code: 0, stdout: '' })
+  const meta = join(tmp, 't/subagents/agent-t1.meta.json')
+  writeFileSync(meta, '{')
+  await sleep(1300)
+  assert.equal(received.length, 0)
+  writeFileSync(meta, '{}')
+  const limit = Date.now() + 5000
+  while (!received.length && Date.now() < limit) await sleep(50)
+  assert.deepEqual(received.map(({ body }) => [body.event, body.turn_seconds]), [['stop', 0]])
+})
 
 test('会話記録がまだ無いときは概要の更新時刻を使い、読める記録が無ければ実行中のままにする', () => {
   const transcript_path = transcript()
