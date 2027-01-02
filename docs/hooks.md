@@ -46,6 +46,9 @@ PostToolUse is called for every tool run. Wait markers live in `~/.cache/agent-n
 - When you deny a permission and the turn goes on, no PostToolUse arrives for the denied tool. PostToolBatch, which arrives when every tool requested together in that place has been dealt with, removes all of that place's waits.
 - MCP input requests (`elicitation_dialog`, `elicitation_url_dialog`) are removed by the Notification `elicitation_response`, which arrives on both accept and cancel.
 - When a background subagent finishes, Claude Code starts the main turn with a UserPromptSubmit that begins with `<task-notification>`. If another subagent is waiting, the session stays waiting.
+- When Stop reports a running subagent or workflow, the hook checks unfinished `*.meta.json` records under `<transcript path without .jsonl>/subagents/`. It uses the modification time of each matching `.jsonl`, falling back to the metadata file when the log is missing. If no timestamp is available, the hook keeps the reported running state.
+- A detached Node process checks again when the newest record passes 15 minutes without an update. If the session is waiting for input then, or the record is already stale at Stop and input is pending, the process waits for the answer and reads the timestamps again. An update extends the deadline. A new main turn or session end cancels the check.
+- A stale record with no pending input triggers `stop` with `turn_seconds: 0`, updating the list without a completion notification. If a Claude Code session directory was present at Stop or at recheck, the detached process sends only after confirming the session is alive. It retries an unreadable list after 1, 2 and 4 seconds, then gives up.
 
 ### Codex
 

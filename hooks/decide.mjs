@@ -14,7 +14,7 @@ export const STILL_ASKING_MS = 30_000
 const told = (w) => !w.quiet
 
 /** 本人の答えを待っているか。`resend` は、答えが出たあとに残した目印 */
-const asking = (w) => told(w) && !w.resend
+export const asking = (w) => told(w) && !w.resend
 
 /**
  * 答えが出たときに送るもの。無ければ null。

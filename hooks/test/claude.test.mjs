@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { subagentRecord } from './session-state.mjs'
 import { announces, claude, eventFor, findSession, messageFor, turnSeconds, turnStartedAt, waitingFor } from '../agents/claude.mjs'
 import { addWaiting, aliveSessionIds, announceWaiting, backendUrl, buildEvent, clearWaitingExcept, clip, loadConfig, machineColor, machineCache, readWaiting, takeWaiting, workspaceTitle, waitingDir } from '../lib.mjs'
 
@@ -404,6 +406,165 @@ test('サブエージェントの完了を待って止まった手番は届か�
   await runHook({ ...base, hook_event_name: 'UserPromptSubmit' }, tmp)
   await runHook({ ...base, hook_event_name: 'Stop', background_tasks: [] }, tmp)
   assert.deepEqual(received.map((r) => r.body.event), ['prompt', 'prompt', 'stop'])
+})
+
+test('サブエージェントの記録が古ければ本体の Stop で完了通知を出さずに待機に戻す', async (t) => {
+  const { server, received, port } = await receiver()
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${port}`)
+  const transcript_path = transcript(prompt(1800, { timestamp: new Date(Date.now() - 1_800_000).toISOString() }))
+  assert.ok(turnSeconds({ transcript_path }, Date.now()) >= 1800)
+  subagentRecord(transcript_path, 'old', Date.now() - 901_000)
+  subagentRecord(transcript_path, 'done', Date.now(), { finished: true })
+  const stop = { session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }
+  assert.deepEqual(await runHook(stop, tmp), { code: 0, stdout: '' })
+  assert.deepEqual(received.map(({ body }) => [body.event, body.turn_seconds]), [['stop', 0]])
+})
+
+test('許可通知の前に記録の更新停止で待機に戻っても、別のサブエージェントの回答では確認待ちを解除しない', async (t) => {
+  const { run, events, marks } = await hooked(t)
+  const transcript_path = transcript()
+  subagentRecord(transcript_path, 'sub1', Date.now() - 901_000)
+  await run(request('touch a', 'sub1'))
+  age(tmp, 6000)
+  await run({ session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] })
+  await run(notice(), batch('sub2'))
+  assert.deepEqual(events(), ['stop', 'wait'])
+  assert.equal(marks()[0].actor, 'sub1')
+  await run(batch('sub1'))
+  assert.deepEqual(events(), ['stop', 'wait', 'resume'])
+})
+
+test('本体の Stop のあとも記録の更新で期限を延ばし、次のフックが無くても15分を超えたら待機に戻す', async (t) => {
+  const { server, received, port } = await receiver()
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${port}`)
+  const transcript_path = transcript()
+  const base = { session_id: 's1', cwd: '/x', transcript_path }
+  const log = subagentRecord(transcript_path, 't1', Date.now() - 899_000)
+  await runHook({ ...base, hook_event_name: 'Stop', background_tasks: [subagent] }, tmp)
+  assert.equal(received.length, 0)
+  const updated = Date.now() - 898_000
+  utimesSync(log, updated / 1000, updated / 1000)
+  const limit = Date.now() + 5000
+  while (!received.length && Date.now() < limit) await sleep(50)
+  assert.deepEqual(received.map(({ body }) => [body.event, body.turn_seconds]), [['stop', 0]])
+  assert.ok(received[0].body.at > updated + 900_000)
+})
+
+test('前の手番でサブエージェントの更新が途絶えても、次の手番や確認待ちを上書きしない', async (t) => {
+  const { server, received, port } = await receiver()
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${port}`)
+  const transcript_path = transcript()
+  const base = { session_id: 's1', cwd: '/x', transcript_path }
+  const stop = { ...base, hook_event_name: 'Stop', background_tasks: [subagent] }
+  subagentRecord(transcript_path, 't1', Date.now() - 899_000)
+  await runHook(stop, tmp)
+  await runHook({ ...base, hook_event_name: 'UserPromptSubmit' }, tmp)
+  await runHook({ ...stop, session_id: 's2' }, tmp)
+  await runHook({ ...base, session_id: 's2', hook_event_name: 'Notification', notification_type: 'permission_prompt' }, tmp)
+  await sleep(1300)
+  await runHook({ ...stop, session_id: 's2' }, tmp)
+  assert.deepEqual(received.map(({ body }) => body.event), ['prompt', 'wait'])
+})
+
+for (const [when, age] of [['再確認の期限', 899_000], ['本体の Stop の時点', 901_000]]) {
+  test(`${when}で確認待ちなら、回答後にサブエージェントの更新時刻を調べ直して待機に戻す`, async (t) => {
+    const { server, received, port } = await receiver()
+    t.after(() => server.close())
+    configure(tmp, `http://127.0.0.1:${port}`)
+    const transcript_path = transcript()
+    await runHook({ ...notice(), agent_id: 'sub1' }, tmp)
+    const log = subagentRecord(transcript_path, 't1', Date.now() - age)
+    const stop = { session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }
+    assert.deepEqual(await runHook(stop, tmp), { code: 0, stdout: '' })
+    await sleep(1300)
+    assert.deepEqual(received.map(({ body }) => body.event), ['wait'])
+    // 期限をまたぐ場合は待っている間に記録が更新される。最初から古い場合はそのまま
+    const updated = age < 900_000 ? Date.now() - 898_000 : null
+    if (updated) utimesSync(log, updated / 1000, updated / 1000)
+    await runHook(batch('sub1'), tmp)
+    const limit = Date.now() + 5000
+    while (received.length < 3 && Date.now() < limit) await sleep(50)
+    assert.deepEqual(received.map(({ body }) => body.event), ['wait', 'resume', 'stop'])
+    assert.equal(received[2].body.turn_seconds, 0)
+    if (updated) assert.ok(received[2].body.at > updated + 900_000)
+  })
+}
+
+test('サブエージェントの更新を待つ間にプロセスが消えたセッションを一覧に戻さない', async (t) => {
+  const { server, received, port } = await receiver()
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${port}`)
+  const transcript_path = transcript()
+  const file = join(tmp, '.claude/sessions/1.json')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ sessionId: 's1', pid: process.pid }))
+  subagentRecord(transcript_path, 't1', Date.now() - 899_000)
+  await runHook({ session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }, tmp)
+  rmSync(file)
+  await sleep(1300)
+  assert.deepEqual(received.map(({ body }) => body.event), [])
+})
+
+for (const [missingDir, alive] of [[false, false], [false, true], [true, true]]) {
+  const reason = missingDir ? 'ディレクトリが消えた' : '書きかけのファイルがある'
+  test(`再確認時に${reason}場合は生存一覧を取得し直し、${alive ? '生きているセッションを待機に戻す' : '終了済みのセッションを復活させない'}`, async (t) => {
+    const { server, received, port } = await receiver()
+    t.after(() => server.close())
+    configure(tmp, `http://127.0.0.1:${port}`)
+    const transcript_path = transcript()
+    const dir = join(tmp, '.claude/sessions')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, '1.json')
+    writeFileSync(file, JSON.stringify({ sessionId: 's1', pid: process.pid }))
+    subagentRecord(transcript_path, 't1', Date.now() - 899_000)
+    const stop = { session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }
+    assert.deepEqual(await runHook(stop, tmp), { code: 0, stdout: '' })
+    if (!alive) rmSync(file)
+    const other = join(dir, '2.json')
+    const moved = join(tmp, 'moved')
+    if (missingDir) renameSync(dir, moved)
+    else writeFileSync(other, '{')
+    await sleep(1300)
+    assert.deepEqual(received.map(({ body }) => body.event), [])
+    if (missingDir) renameSync(moved, dir)
+    else rmSync(other)
+    await sleep(2000)
+    assert.deepEqual(received.map(({ body }) => [body.event, body.alive.claude]), alive ? [['stop', ['s1']]] : [])
+  })
+}
+
+test('再確認の期限に唯一の未完了の記録が書きかけでも、読み直して次のフックなしで待機に戻す', async (t) => {
+  const { server, received, port } = await receiver()
+  t.after(() => server.close())
+  configure(tmp, `http://127.0.0.1:${port}`)
+  const transcript_path = transcript()
+  subagentRecord(transcript_path, 't1', Date.now() - 899_000)
+  const stop = { session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }
+  assert.deepEqual(await runHook(stop, tmp), { code: 0, stdout: '' })
+  const meta = join(tmp, 't/subagents/agent-t1.meta.json')
+  writeFileSync(meta, '{')
+  await sleep(1300)
+  assert.equal(received.length, 0)
+  writeFileSync(meta, '{}')
+  const limit = Date.now() + 5000
+  while (!received.length && Date.now() < limit) await sleep(50)
+  assert.deepEqual(received.map(({ body }) => [body.event, body.turn_seconds]), [['stop', 0]])
+})
+
+test('会話記録がまだ無いときは概要の更新時刻を使い、読める記録が無ければ実行中のままにする', () => {
+  const transcript_path = transcript()
+  const stop = { hook_event_name: 'Stop', transcript_path, background_tasks: [subagent] }
+  const log = subagentRecord(transcript_path, 't1', NOW)
+  rmSync(log)
+  const meta = join(tmp, 't/subagents/agent-t1.meta.json')
+  utimesSync(meta, NOW / 1000, NOW / 1000)
+  assert.equal(eventFor(claude.normalize(stop, NOW + 900_000), null), null)
+  assert.equal(eventFor(claude.normalize(stop, NOW + 900_001), null), 'stop')
+  writeFileSync(meta, '{')
+  assert.equal(eventFor(claude.normalize(stop, NOW + 900_001), null), null)
 })
 
 test('サブエージェントの許可を待っているあいだに本体が止まっても、確認待ちのままにする', async (t) => {

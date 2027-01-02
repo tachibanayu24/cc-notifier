@@ -24,9 +24,12 @@
 //   aliveSessionIds(where)     このマシンで生きているセッションの ID。分からなければ null
 //
 // `input` は、フックが標準入力で受け取る JSON。session_id、cwd、hook_event_name の名前が違うエージェントは、
-// 定義に `normalize(input)` を足して、この 3 つの名前にそろえた入力を返す。
+// 定義に `normalize(input, now)` を足して、この 3 つの名前にそろえた入力を返す。
 // ツールの名前（tool_name）と、サブエージェントの ID（agent_id）も、あれば同じ名前にそろえる。
 // 出来事を決めるのに、入力に無いこと（会話記録にある設定など）が要るときも、ここで読んで足す（eventFor はファイルを読まない）。
+// 本体の停止後に記録の更新が途絶えたかを調べる場合は、normalize で再確認の時刻（checkAt）と更新停止の有無（stalled）を足す。
+// recheck(input) は、出来事を送らない場合に再確認のプロセスに渡す最小限の入力を返す。再確認が不要なら null。
+// hasSessionList(where) は、再確認で生存を確かめるための一覧がこのマシンにあるかを返す。
 // 確認待ちの扱いがほかと違うエージェントは、定義に次のものを足す。
 //   announces(input, waiting, now)   `wait` の入力が知らせている、`request` で書いた目印。無ければ null
 //   answeredBy(waiting, input)       目印のうち、この入力で答えが出たもの。省くと、同じツールが動いたもの（lib.mjs の answered）

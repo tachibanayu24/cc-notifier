@@ -7,20 +7,38 @@
 // 任意で AGENT_NOTIFIER_MACHINE）。無いマシンでは何もしない。
 // フックが失敗するとセッションの邪魔になるので、何が起きても黙って成功で終わる。
 
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { AGENTS, aliveSessionIds } from './agents/index.mjs'
 import { afterAnswer, afterTurn } from './decide.mjs'
 import { RETRIES, actorOf, addWaiting, announceWaiting, answered, backendUrl, dropWaiting, buildEvent, clearWaiting, clearWaitingExcept, clipMessage, inheritCache, loadConfig, machineCache, machineName, readWaiting, removeIfEmpty, sequence, setDeadline, stamp, stoppedByUser, takeWaiting, validSessionId, waitingDir, waitingRoot, workspaceTitle } from './lib.mjs'
 import { lastTurn, recordTurn } from './turns.mjs'
+
+// フック自体はすぐに終了する。再確認に必要な項目だけを標準入力で渡す
+async function scheduleCheck(agent, input, at, where) {
+  const tracked = agent.hasSessionList(where)
+  const child = spawn(process.execPath, [process.argv[1], agent.id, '--recheck'], {
+    detached: true, stdio: ['pipe', 'ignore', 'ignore'],
+  })
+  child.on('error', () => {})
+  child.stdin.on('error', () => {})
+  child.unref()
+  await new Promise((resolve) => child.stdin.end(JSON.stringify({ input, at, tracked }), resolve))
+}
 
 const home = process.env.HOME || homedir()
 const CONFIG = process.env.AGENT_NOTIFIER_ENV || join(home, '.config/agent-notifier/env')
 const cache = join(home, '.cache/agent-notifier')
 /** 本体の手番が止まったことを表す出来事 */
 const STOPPED = ['stop', 'fail', 'end']
+/** 再確認のプロセスが手番の交代を調べる間隔の上限（ミリ秒） */
+const POLL_MS = 30_000
+/** 書きかけの記録や生存一覧を読み直すまでの間隔（ミリ秒） */
+const READ_RETRY_MS = [1000, 2000, 4000]
 
 async function readStdin() {
   const chunks = []
@@ -77,33 +95,100 @@ async function main() {
   const startedSeq = sequence()
   const agent = AGENTS[process.argv[2] ?? 'claude']
   if (!agent) return
+  if (agent.recheck && process.argv[3] === '--recheck') return recheck(agent, await readStdin())
   // Codex の notify は、手番の記録を読むまでセッション ID が分からない
   const notified = agent.notified && process.argv.length > 3
   const early = notified ? settings() : null
   if (notified && !early) return
   const raw = notified ? agent.notified(JSON.parse(process.argv[3]), early.where) : await readStdin()
   received = raw
-  const input = agent.normalize ? agent.normalize(raw) : raw
+  const input = agent.normalize ? agent.normalize(raw, at) : raw
   if (!validSessionId(input?.session_id)) return
   const previous = join(cache, 'waiting', input.session_id)
   const root = waitingRoot(home, agent.id, input.session_id)
+  const check = agent.recheck?.(input)
   // ほかのフックが確認の途中で目印を移動しても見落とさないように移動元から調べる
-  if (!existsSync(previous) && !existsSync(root) && !agent.eventFor(input, null)) return
+  if (!check && !existsSync(previous) && !existsSync(root) && !agent.eventFor(input, null)) return
 
   const target = early ?? settings()
   if (!target) return
   const marker = inheritCache(previous, waitingDir(target.where, agent.id, input.session_id))
   try {
-    await handle(agent, input, target, marker, at, startedSeq)
+    await handle(agent, input, target, marker, at, startedSeq, check)
   } finally {
     // 待ちが解けたあとのツールの実行で、毎回設定を読まずに済むようにする
     if (!existsSync(marker)) removeIfEmpty(root)
   }
 }
 
-async function handle(agent, input, { config, url, where }, marker, at, startedSeq) {
+/** 新しい手番が始まったら終了する。記録が更新されていたら、次の期限まで待ち直す */
+async function recheck(agent, { input, at, tracked }) {
+  const target = settings()
+  if (!target || !validSessionId(input?.session_id)) return
+  const { where } = target
+  const turns = join(machineCache(where), 'turns', agent.id, input.session_id)
+  const marker = waitingDir(where, agent.id, input.session_id)
+  const current = () => {
+    const last = lastTurn(turns)
+    return last.event === 'background' && last.at === at
+  }
+  let activityRetries = 0
+  let liveRetries = 0
+  while (current()) {
+    const checked = agent.normalize(input, Date.now())
+    if (checked.checkAt == null) {
+      if (!checked.retryActivity || activityRetries >= READ_RETRY_MS.length) return
+      await sleep(READ_RETRY_MS[activityRetries++])
+      continue
+    }
+    activityRetries = 0
+    if (!checked.stalled) {
+      // 記録の読み直しは期限だけでよい。手番が変わったら早めに終了する
+      while (Date.now() < checked.checkAt && current()) await sleep(Math.min(POLL_MS, checked.checkAt - Date.now()))
+      continue
+    }
+    const now = stamp()
+    if (!current()) return
+    const waiting = () => agent.eventFor(checked, readWaiting(marker)) !== 'stop'
+    if (waiting()) {
+      // 回答後に記録の更新時刻を調べ直す。長く待つときは本体の異常終了も確かめる
+      let delay = 1000
+      do {
+        await sleep(delay)
+        if (!current()) return
+        if (delay === POLL_MS && agent.aliveSessionIds(where)?.includes(input.session_id) === false) return
+        delay = Math.min(POLL_MS, delay * 2)
+      } while (waiting())
+      continue
+    }
+    setDeadline(now.at + BUDGET.usual.prepare)
+    const session = agent.open(checked, 'stop', where, now.at)
+    if (session === false) return
+    const live = liveSessions(where)
+    const ids = live.alive[agent.id]
+    // 一覧が元から無いマシンを除き、本体が生きていると分かるまで stop を送らない
+    tracked ||= agent.hasSessionList(where)
+    if (!ids && tracked) {
+      if (liveRetries >= READ_RETRY_MS.length) return
+      await sleep(READ_RETRY_MS[liveRetries++])
+      continue
+    }
+    if (ids && !ids.includes(input.session_id)) return
+    return send(agent, checked, target, { session, next: { event: 'stop', ...now }, seconds: 0, at: now.at, live })
+  }
+}
+
+async function handle(agent, input, target, marker, at, startedSeq, check) {
+  const { where } = target
   const waiting = readWaiting(marker)
   const event = agent.eventFor(input, waiting)
+  // すでに記録が古くても、確認待ちで stop を送れないときは再確認する
+  if (!event && check) {
+    if (agent.open(input, null, where, at) === false) return
+    const turns = join(machineCache(where), 'turns', agent.id, input.session_id)
+    recordTurn(turns, 'background', at)
+    return scheduleCheck(agent, check, at, where)
+  }
   if (!event) return
   // サブエージェントのフックも、親と同じ session_id で届く。サブエージェントが指示を受けた、終わった、失敗した、は
   // セッションの手番の始まりや終わりではない。本人に関係するのは、確認待ちとその答えだけ
@@ -182,6 +267,17 @@ async function handle(agent, input, { config, url, where }, marker, at, startedS
   }
   if (!next) return
 
+  // 確認待ちから待機に戻すだけのときは、完了を通知しない
+  const seconds = event === 'stop' ? agent.turnSeconds(input, at) : 0
+  const res = await send(agent, input, target, { session, next, seconds, hurried, at })
+  // 再開や残った待ちが届かなかったら、目印を戻す。次のツールの実行でもう一度送る
+  if (next.restore && !res?.ok) addWaiting(marker, next.restore)
+}
+
+const liveSessions = (where) => ({ aliveAt: Date.now(), alive: aliveSessionIds(where) })
+
+async function send(agent, input, { config, url, where }, { session, next, seconds, hurried, at, live = liveSessions(where) }) {
+  const budget = hurried ? BUDGET.hurried : BUDGET.usual
   const body = buildEvent(next.event, input, {
     agent,
     id: randomUUID(),
@@ -192,15 +288,11 @@ async function handle(agent, input, { config, url, where }, marker, at, startedS
     name: session.name,
     url: session.url,
     workspace: hurried || session.detached ? null : workspaceTitle(process.env),
-    aliveAt: Date.now(),
-    alive: aliveSessionIds(where),
+    ...live,
     message: next.message,
-    // 確認待ちから待機に戻すだけのときは、完了を通知しない
-    seconds: event === 'stop' ? agent.turnSeconds(input, at) : 0,
+    seconds,
   })
-  const res = await post(url, config.AGENT_NOTIFIER_SHARED_SECRET, body, budget.timeouts, at + budget.send)
-  // 再開や残った待ちが届かなかったら、目印を戻す。次のツールの実行でもう一度送る
-  if (next.restore && !res?.ok) addWaiting(marker, next.restore)
+  return post(url, config.AGENT_NOTIFIER_SHARED_SECRET, body, budget.timeouts, at + budget.send)
 }
 
 /** フックの入力。読めなかったときは null */
