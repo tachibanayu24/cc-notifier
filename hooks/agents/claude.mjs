@@ -51,19 +51,19 @@ function rememberConfigDir(where) {
   writeFileSync(path, '', { mode: 0o600 })
 }
 
+const sessionDirs = (where) => configDirs(where).map((dir) => join(dir, 'sessions')).filter(existsSync)
+
 /** このマシンで生きている Claude Code のセッションの ID。分からなければ null */
 function aliveIn(where) {
   const alive = []
-  let found = false
-  for (const dir of configDirs(where)) {
-    const sessions = join(dir, 'sessions')
-    if (!existsSync(sessions)) continue
+  const dirs = sessionDirs(where)
+  if (!dirs.length) return null
+  for (const sessions of dirs) {
     const ids = aliveSessionIds(sessions)
     if (!ids) return null
     alive.push(...ids)
-    found = true
   }
-  return found ? alive : null
+  return alive
 }
 
 /**
@@ -256,8 +256,9 @@ export const claude = {
   command: 'claude',
   sessionEnv: 'CLAUDE_CODE_SESSION_ID',
   normalize,
+  hasSessionList: (where) => sessionDirs(where).length > 0,
   recheck(input) {
-    if (input.checkAt == null || input.stalled || input.hook_event_name !== 'Stop' || actorOf(input)) return null
+    if (input.checkAt == null || input.hook_event_name !== 'Stop' || actorOf(input)) return null
     const { session_id, cwd, transcript_path, hook_event_name, background_tasks } = input
     const tasks = background_tasks.filter(resumesTurn).map(({ type, status }) => ({ type, status }))
     return { session_id, cwd, transcript_path, hook_event_name, background_tasks: tasks }

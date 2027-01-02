@@ -19,14 +19,15 @@ import { RETRIES, actorOf, addWaiting, announceWaiting, answered, backendUrl, dr
 import { lastTurn, recordTurn } from './turns.mjs'
 
 // フック自体はすぐに終了する。再確認に必要な項目だけを標準入力で渡す
-async function scheduleCheck(agent, input, at) {
+async function scheduleCheck(agent, input, at, where) {
+  const tracked = agent.hasSessionList(where)
   const child = spawn(process.execPath, [process.argv[1], agent.id, '--recheck'], {
     detached: true, stdio: ['pipe', 'ignore', 'ignore'],
   })
   child.on('error', () => {})
   child.stdin.on('error', () => {})
   child.unref()
-  await new Promise((resolve) => child.stdin.end(JSON.stringify({ input, at }), resolve))
+  await new Promise((resolve) => child.stdin.end(JSON.stringify({ input, at, tracked }), resolve))
 }
 
 const home = process.env.HOME || homedir()
@@ -34,6 +35,10 @@ const CONFIG = process.env.AGENT_NOTIFIER_ENV || join(home, '.config/agent-notif
 const cache = join(home, '.cache/agent-notifier')
 /** 本体の手番が止まったことを表す出来事 */
 const STOPPED = ['stop', 'fail', 'end']
+/** 再確認のプロセスが手番の交代を調べる間隔の上限（ミリ秒） */
+const POLL_MS = 30_000
+/** 書きかけの生存一覧を読み直すまでの間隔（ミリ秒） */
+const LIVE_RETRY_MS = [1000, 2000, 4000]
 
 async function readStdin() {
   const chunks = []
@@ -109,13 +114,7 @@ async function main() {
   if (!target) return
   const marker = inheritCache(previous, waitingDir(target.where, agent.id, input.session_id))
   try {
-    if (check) {
-      if (agent.open(input, null, target.where, at) === false) return
-      const turns = join(machineCache(target.where), 'turns', agent.id, input.session_id)
-      recordTurn(turns, 'background', at)
-      return await scheduleCheck(agent, check, at)
-    }
-    await handle(agent, input, target, marker, at, startedSeq)
+    await handle(agent, input, target, marker, at, startedSeq, check)
   } finally {
     // 待ちが解けたあとのツールの実行で、毎回設定を読まずに済むようにする
     if (!existsSync(marker)) removeIfEmpty(root)
@@ -123,7 +122,7 @@ async function main() {
 }
 
 /** 新しい手番が始まったら終了する。記録が更新されていたら、次の期限まで待ち直す */
-async function recheck(agent, { input, at }) {
+async function recheck(agent, { input, at, tracked }) {
   const target = settings()
   if (!target || !validSessionId(input?.session_id)) return
   const { where } = target
@@ -133,27 +132,57 @@ async function recheck(agent, { input, at }) {
     const last = lastTurn(turns)
     return last.event === 'background' && last.at === at
   }
+  let retries = 0
   while (current()) {
     const checked = agent.normalize(input, Date.now())
     if (checked.checkAt == null) return
     if (!checked.stalled) {
       // 記録の読み直しは期限だけでよい。手番が変わったら早めに終了する
-      while (Date.now() < checked.checkAt && current()) await sleep(Math.min(30_000, checked.checkAt - Date.now()))
+      while (Date.now() < checked.checkAt && current()) await sleep(Math.min(POLL_MS, checked.checkAt - Date.now()))
       continue
     }
     const now = stamp()
-    if (!current() || agent.eventFor(checked, readWaiting(marker)) !== 'stop') return
+    if (!current()) return
+    const waiting = () => agent.eventFor(checked, readWaiting(marker)) !== 'stop'
+    if (waiting()) {
+      // 回答後に記録の更新時刻を調べ直す。長く待つときは本体の異常終了も確かめる
+      let delay = 1000
+      do {
+        await sleep(delay)
+        if (!current()) return
+        if (delay === POLL_MS && agent.aliveSessionIds(where)?.includes(input.session_id) === false) return
+        delay = Math.min(POLL_MS, delay * 2)
+      } while (waiting())
+      continue
+    }
     setDeadline(now.at + BUDGET.usual.prepare)
     const session = agent.open(checked, 'stop', where, now.at)
     if (session === false) return
-    return send(agent, checked, target, { session, next: { event: 'stop', ...now }, seconds: 0, at: now.at, rechecking: true })
+    const live = liveSessions(where)
+    const ids = live.alive[agent.id]
+    // 一覧が元から無いマシンを除き、本体が生きていると分かるまで stop を送らない
+    tracked ||= agent.hasSessionList(where)
+    if (!ids && tracked) {
+      if (retries >= LIVE_RETRY_MS.length) return
+      await sleep(LIVE_RETRY_MS[retries++])
+      continue
+    }
+    if (ids && !ids.includes(input.session_id)) return
+    return send(agent, checked, target, { session, next: { event: 'stop', ...now }, seconds: 0, at: now.at, live })
   }
 }
 
-async function handle(agent, input, target, marker, at, startedSeq) {
+async function handle(agent, input, target, marker, at, startedSeq, check) {
   const { where } = target
   const waiting = readWaiting(marker)
   const event = agent.eventFor(input, waiting)
+  // すでに記録が古くても、確認待ちで stop を送れないときは再確認する
+  if (!event && check) {
+    if (agent.open(input, null, where, at) === false) return
+    const turns = join(machineCache(where), 'turns', agent.id, input.session_id)
+    recordTurn(turns, 'background', at)
+    return scheduleCheck(agent, check, at, where)
+  }
   if (!event) return
   // サブエージェントのフックも、親と同じ session_id で届く。サブエージェントが指示を受けた、終わった、失敗した、は
   // セッションの手番の始まりや終わりではない。本人に関係するのは、確認待ちとその答えだけ
@@ -239,12 +268,10 @@ async function handle(agent, input, target, marker, at, startedSeq) {
   if (next.restore && !res?.ok) addWaiting(marker, next.restore)
 }
 
-async function send(agent, input, { config, url, where }, { session, next, seconds, hurried, at, rechecking }) {
+const liveSessions = (where) => ({ aliveAt: Date.now(), alive: aliveSessionIds(where) })
+
+async function send(agent, input, { config, url, where }, { session, next, seconds, hurried, at, live = liveSessions(where) }) {
   const budget = hurried ? BUDGET.hurried : BUDGET.usual
-  const aliveAt = Date.now()
-  const alive = aliveSessionIds(where)
-  // 再確認のプロセスは本体が異常終了しても残る。生存一覧から消えたセッションを復活させない
-  if (rechecking && alive[agent.id] && !alive[agent.id].includes(input.session_id)) return
   const body = buildEvent(next.event, input, {
     agent,
     id: randomUUID(),
@@ -255,8 +282,7 @@ async function send(agent, input, { config, url, where }, { session, next, secon
     name: session.name,
     url: session.url,
     workspace: hurried || session.detached ? null : workspaceTitle(process.env),
-    aliveAt,
-    alive,
+    ...live,
     message: next.message,
     seconds,
   })

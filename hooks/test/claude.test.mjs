@@ -455,6 +455,30 @@ test('前の手番でサブエージェントの更新が途絶えても、次�
   assert.deepEqual(received.map(({ body }) => body.event), ['prompt', 'wait'])
 })
 
+for (const [when, age] of [['再確認の期限', 899_000], ['本体の Stop の時点', 901_000]]) {
+  test(`${when}で確認待ちなら、回答後にサブエージェントの更新時刻を調べ直して待機に戻す`, async (t) => {
+    const { server, received, port } = await receiver()
+    t.after(() => server.close())
+    configure(tmp, `http://127.0.0.1:${port}`)
+    const transcript_path = transcript()
+    await runHook({ ...notice(), agent_id: 'sub1' }, tmp)
+    const log = subagentRecord(transcript_path, 't1', Date.now() - age)
+    const stop = { session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }
+    assert.deepEqual(await runHook(stop, tmp), { code: 0, stdout: '' })
+    await sleep(1300)
+    assert.deepEqual(received.map(({ body }) => body.event), ['wait'])
+    // 期限をまたぐ場合は待っている間に記録が更新される。最初から古い場合はそのまま
+    const updated = age < 900_000 ? Date.now() - 898_000 : null
+    if (updated) utimesSync(log, updated / 1000, updated / 1000)
+    await runHook(batch('sub1'), tmp)
+    const limit = Date.now() + 5000
+    while (received.length < 3 && Date.now() < limit) await sleep(50)
+    assert.deepEqual(received.map(({ body }) => body.event), ['wait', 'resume', 'stop'])
+    assert.equal(received[2].body.turn_seconds, 0)
+    if (updated) assert.ok(received[2].body.at > updated + 900_000)
+  })
+}
+
 test('サブエージェントの更新を待つ間にプロセスが消えたセッションを一覧に戻さない', async (t) => {
   const { server, received, port } = await receiver()
   t.after(() => server.close())
@@ -469,6 +493,34 @@ test('サブエージェントの更新を待つ間にプロセスが消えた�
   await sleep(1300)
   assert.deepEqual(received.map(({ body }) => body.event), [])
 })
+
+for (const [missingDir, alive] of [[false, false], [false, true], [true, true]]) {
+  const reason = missingDir ? 'ディレクトリが消えた' : '書きかけのファイルがある'
+  test(`再確認時に${reason}場合は生存一覧を取得し直し、${alive ? '生きているセッションを待機に戻す' : '終了済みのセッションを復活させない'}`, async (t) => {
+    const { server, received, port } = await receiver()
+    t.after(() => server.close())
+    configure(tmp, `http://127.0.0.1:${port}`)
+    const transcript_path = transcript()
+    const dir = join(tmp, '.claude/sessions')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, '1.json')
+    writeFileSync(file, JSON.stringify({ sessionId: 's1', pid: process.pid }))
+    subagentRecord(transcript_path, 't1', Date.now() - 899_000)
+    const stop = { session_id: 's1', cwd: '/x', transcript_path, hook_event_name: 'Stop', background_tasks: [subagent] }
+    assert.deepEqual(await runHook(stop, tmp), { code: 0, stdout: '' })
+    if (!alive) rmSync(file)
+    const other = join(dir, '2.json')
+    const moved = join(tmp, 'moved')
+    if (missingDir) renameSync(dir, moved)
+    else writeFileSync(other, '{')
+    await sleep(1300)
+    assert.deepEqual(received.map(({ body }) => body.event), [])
+    if (missingDir) renameSync(moved, dir)
+    else rmSync(other)
+    await sleep(2000)
+    assert.deepEqual(received.map(({ body }) => [body.event, body.alive.claude]), alive ? [['stop', ['s1']]] : [])
+  })
+}
 
 test('会話記録がまだ無いときは概要の更新時刻を使い、読める記録が無ければ実行中のままにする', () => {
   const transcript_path = transcript()
