@@ -9,8 +9,8 @@ import { eventFor } from '../agents/claude.mjs'
 const { cases } = JSON.parse(readFileSync(new URL('./session-state-cases.json', import.meta.url), 'utf8'))
 
 for (const one of cases) {
-  test(`状態の定義: ${one.name} → ${one.state}`, () => {
+  test(`状態の定義: ${one.name} → ${one.state}`, (t) => {
     const expected = one.turn === 'ended' ? (one.state === 'working' ? null : 'stop') : one.turn === 'waiting' ? 'wait' : 'prompt'
-    assert.equal(eventFor(hookInput(one), null), expected)
+    assert.equal(eventFor(hookInput(one, t), null), expected)
   })
 }

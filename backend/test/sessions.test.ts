@@ -381,10 +381,10 @@ test('開始のあとに再開が入力や確認待ちより先に届いても�
 // 状況ボードも読む表で、フックが送る出来事から実際に保存する状態までを確かめる
 const { cases } = JSON.parse(readFileSync(new URL('../../hooks/test/session-state-cases.json', import.meta.url), 'utf8'))
 for (const one of cases) {
-  test(`状態の定義: ${one.name} → ${one.state}`, async () => {
+  test(`状態の定義: ${one.name} → ${one.state}`, async (t) => {
     const db = database()
     if (one.turn === 'ended') await applyEvent(db, event('s', 'prompt', 1), 1)
-    const name = eventFor(hookInput(one), null)
+    const name = eventFor(hookInput(one, t), null)
     if (name) {
       assert.equal(stateAfter(name), one.state)
       await applyEvent(db, event('s', name, 2), 2)

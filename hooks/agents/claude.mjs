@@ -1,7 +1,8 @@
 // Claude Code のフックの入力を、バックエンドへ送る出来事に直す部品。
 
-import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { asking } from '../decide.mjs'
 import { actorOf, aliveSessionIds, answered, commonEventFor, entriesFromEnd, fingerprint, machineDir, privateDir, readSessions, secondsSince, stoppedByUser } from '../lib.mjs'
 
 /** 許可や質問で、本人の入力を待っていることを表す通知の種類 */
@@ -121,7 +122,7 @@ export function answeredBy(waiting, input) {
  * 本体の手番が始まっても続く確認待ちか。サブエージェントの待ちは、本体の手番と関係なく続く。
  * バックグラウンドの作業の完了を受けて始まった手番（UserPromptSubmit が届く）では、本体は待っていなかったので、
  * 誰の待ちか分からないものも続いている。
- * 手番の終わりは、サブエージェントが 1 つも残っていないときだけ送るので、待ちも残らない
+ * サブエージェントの記録が古くても、待ちがある間は eventFor が手番の終わりを送らない
  */
 export const outlives = (w, input) =>
   input.hook_event_name === 'UserPromptSubmit' && (w.actor === null ? /^\s*<task-notification>/.test(input.prompt ?? '') : w.actor !== '')
@@ -133,9 +134,51 @@ export const outlives = (w, input) =>
  */
 const RESUMES_TURN = ['subagent', 'workflow']
 
-/** 手番が終わったのではなく、バックグラウンドの作業の完了を待って止まっただけか */
-const awaitsBackground = ({ background_tasks: tasks }) =>
-  Array.isArray(tasks) && tasks.some((task) => task?.status === 'running' && RESUMES_TURN.includes(task.type))
+const resumesTurn = (task) => task?.status === 'running' && RESUMES_TURN.includes(task.type)
+/** バックグラウンドの作業の完了を待って止まっただけか */
+const awaitsBackground = ({ background_tasks: tasks }) => Array.isArray(tasks) && tasks.some(resumesTurn)
+
+const SUBAGENT_STALE_MS = 15 * 60_000
+
+function unfinished(meta) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return false
+  if (meta.finished != null && meta.finished !== false) return false
+  return ['agentType', 'description', 'model'].every((key) => meta[key] == null || typeof meta[key] === 'string')
+}
+
+/** 状況ボードと同じく、未完了の記録のうち最後に更新されたものを見る。時刻が分からないときは null */
+function lastActivity(path) {
+  if (typeof path !== 'string' || !path.endsWith('.jsonl')) return null
+  const dir = join(path.slice(0, -'.jsonl'.length), 'subagents')
+  let names
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return null
+  }
+  let latest = null
+  for (const name of names) {
+    if (!name.endsWith('.meta.json')) continue
+    try {
+      const file = join(dir, name)
+      if (!unfinished(JSON.parse(readFileSync(file, 'utf8')))) continue
+      const log = file.slice(0, -'.meta.json'.length) + '.jsonl'
+      const { mtimeMs } = statSync(existsSync(log) ? log : file)
+      if (latest === null || mtimeMs > latest) latest = mtimeMs
+    } catch {
+      // 書きかけの記録があってもほかの記録を調べる
+    }
+  }
+  return latest
+}
+
+/** ちょうど15分ならまだ実行中。最初に15分を超えるミリ秒で再判定する */
+function normalize(input, now = Date.now()) {
+  if (input?.hook_event_name !== 'Stop' || actorOf(input) || !awaitsBackground(input)) return input
+  const latest = lastActivity(input.transcript_path)
+  const checkAt = latest === null ? null : Math.floor(latest + SUBAGENT_STALE_MS) + 1
+  return { ...input, checkAt, stalled: checkAt !== null && now >= checkAt }
+}
 
 /** フックの入力が表す出来事の名前。送らないものは null。`waiting` は lib.mjs の commonEventFor と同じ。 */
 export function eventFor(input, waiting) {
@@ -153,8 +196,9 @@ export function eventFor(input, waiting) {
       // API のエラーで手番が終わった。Stop は届かない
       return 'fail'
     case 'Stop':
-      // まだ作業中なので何も送らない（一覧は実行中のまま残る）。完了を受けて再開した手番の Stop で、終わりを送る
-      return awaitsBackground(input) ? null : commonEventFor(input, waiting)
+      if (!awaitsBackground(input)) return commonEventFor(input, waiting)
+      // 記録の更新が途絶えても、本人の返事を待っている間は待ちを消さない
+      return input.stalled && !waiting?.some(asking) ? 'stop' : null
     default:
       return commonEventFor(input, waiting)
   }
@@ -191,9 +235,9 @@ export function turnStartedAt(transcriptPath) {
   return null
 }
 
-/** 手番にかかった秒数。本人が止めた手番は、本人が見ているので 0（通知しない）。分からなければ null。 */
+/** 手番にかかった秒数。本人が止めたときと記録の更新が途絶えたときは 0（通知しない）。分からなければ null。 */
 export function turnSeconds(input, now) {
-  if (stoppedByUser(input)) return 0
+  if (stoppedByUser(input) || input.stalled) return 0
   return secondsSince(turnStartedAt(input.transcript_path), now)
 }
 
@@ -211,6 +255,13 @@ export const claude = {
   id: 'claude',
   command: 'claude',
   sessionEnv: 'CLAUDE_CODE_SESSION_ID',
+  normalize,
+  recheck(input) {
+    if (input.checkAt == null || input.stalled || input.hook_event_name !== 'Stop' || actorOf(input)) return null
+    const { session_id, cwd, transcript_path, hook_event_name, background_tasks } = input
+    const tasks = background_tasks.filter(resumesTurn).map(({ type, status }) => ({ type, status }))
+    return { session_id, cwd, transcript_path, hook_event_name, background_tasks: tasks }
+  },
   eventFor,
   waitingFor,
   announces,
